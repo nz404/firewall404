@@ -1,0 +1,718 @@
+#!/usr/bin/node
+'use strict';
+// Satu-satunya entry point root. Tidak ada shell atau script dari klien.
+const fs = require('node:fs'),
+  { execFileSync } = require('node:child_process');
+const {
+  MARK,
+  HOOKS,
+  fail,
+  normalize,
+  nftScript,
+  xtScript,
+  family,
+  build,
+  active,
+  conflicts,
+} = require('./natpanel-rules.js');
+const live = require('./natpanel-live.js');
+const boot = () => read('/proc/sys/kernel/random/boot_id').trim();
+const DIR = '/var/lib/natpanel-fw',
+  STATE = DIR + '/rules.json';
+const LIMIT = 32 * 1024 * 1024;
+const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LC_ALL: 'C' };
+const run = (c, a, input) =>
+  execFileSync(c, a, {
+    input,
+    env,
+    encoding: 'utf8',
+    timeout: 15000,
+    maxBuffer: LIMIT,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+const has = (c) => {
+  try {
+    run(c, ['--version']);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const ifaces = () => fs.readdirSync('/sys/class/net');
+const read = (p) => fs.readFileSync(p, 'utf8');
+const optional = (p) => {
+  try {
+    return read(p);
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+};
+const xt = (v) => (v === 4 ? 'iptables' : 'ip6tables');
+const WATCH = DIR + '/watch.alive';
+const owned = (label) =>
+  typeof label === 'string' && (label === MARK || /^natpanel-managed-v2-[1-9]\d{0,15}$/.test(label));
+function inspect() {
+  const envFile = optional('/etc/natpanel.env') || '';
+  const ports = new Set([22, 8080]),
+    listeners = [];
+  for (const line of envFile.split('\n')) {
+    const entry = /^\s*(?:PORT|PROTECTED_PORTS)\s*=\s*["']?([\d, ]+)["']?\s*$/.exec(line);
+    if (!entry) continue;
+    for (const value of entry[1].split(',')) {
+      if (!/^\d{1,5}$/.test(value.trim()) || +value < 1 || +value > 65535) fail('Port manajemen tidak valid');
+      ports.add(+value);
+    }
+  }
+  try {
+    for (const line of run('/usr/sbin/sshd', ['-T']).split('\n')) {
+      const match = /^port (\d{1,5})$/.exec(line);
+      if (match && +match[1] > 0 && +match[1] < 65536) ports.add(+match[1]);
+    }
+  } catch {} // Sistem dengan socket activation atau Dropbear tetap diperiksa melalui ss.
+  for (const line of run('ss', ['-H', '-lntup']).split('\n')) {
+    const fields = line.trim().split(/\s+/),
+      proto = fields[0],
+      addr = fields[4] || '';
+    const m = /:(\d{1,5})$/.exec(addr);
+    if (!m || !['tcp', 'udp'].includes(proto) || +m[1] > 65535) continue;
+    const port = +m[1];
+    if (proto === 'tcp' && /"(?:sshd|sshd-session|dropbear|sshd\.socket)"/.test(line)) ports.add(port);
+    for (const v of addr.startsWith('*') ? [4, 6] : [addr.startsWith('[') ? 6 : 4])
+      listeners.push({ proto, port, v });
+  }
+  if (ports.size > 128) fail('Terlalu banyak port manajemen');
+  return { ports: [...ports].sort((a, b) => a - b), listeners };
+}
+
+function hits(state) {
+  const result = {};
+  function add(label, packets, bytes) {
+    if (!owned(label) || label === MARK) return;
+    const id = label.slice(MARK.length + 1);
+    const c = (result[id] ??= { packets: 0, bytes: 0 });
+    c.packets += Number(packets);
+    c.bytes += Number(bytes);
+  }
+
+  function count(items) {
+    for (const item of items) {
+      const r = item.rule;
+      if (!r) continue;
+      for (const e of r.expr || []) if (e.counter) add(r.comment, e.counter.packets, e.counter.bytes);
+    }
+  }
+  const tables = JSON.parse(run('nft', ['-j', 'list', 'tables'])).nftables;
+  for (const f of ['ip', 'ip6']) {
+    const exists = (t) => tables.some((x) => x.table?.family === f && x.table.name === t);
+    if (state.backend === 'nft') {
+      if (exists('natpanel')) count(JSON.parse(run('nft', ['-j', 'list', 'table', f, 'natpanel'])).nftables);
+    } else
+      for (const t of ['filter', 'nat']) {
+        if (!exists(t)) continue;
+        // Sebagian versi xtables menyimpan --comment sebagai match xt.
+        // Baca counter dan penanda dari snapshot yang sama, abaikan chain staging.
+        const dump = run(xt(f === 'ip' ? 4 : 6) + '-save', ['-c', '-t', t]);
+        const rows = dump
+          .split('\n')
+          .map((line) => /^\[(\d+):(\d+)\] -A (\S+) (.+)$/.exec(line))
+          .filter(Boolean);
+        const targets = new Set();
+        for (const [, , , parent, body] of rows) {
+          const jump = /^-m comment --comment "?([\w-]+)"? -j (\S+)$/.exec(body);
+          if (
+            jump?.[1] === MARK &&
+            HOOKS.some(
+              ([table, hook, name]) =>
+                t === table && hook === parent && [name + '_A', name + '_B'].includes(jump[2]),
+            )
+          )
+            targets.add(jump[2]);
+        }
+        for (const [, packets, bytes, chain, body] of rows) {
+          if (!targets.has(chain)) continue;
+          const comment = /(?:^| )-m comment --comment "?([\w-]+)"?(?: |$)/.exec(body);
+          add(comment?.[1], packets, bytes);
+        }
+      }
+  }
+  return result;
+}
+// /proc/uptime terus berjalan walaupun jam kalender disetel mundur.
+function uptime() {
+  if (!fs.existsSync('/proc/uptime')) return Date.now();
+  return Math.round(Number(read('/proc/uptime').split(' ')[0]) * 1000);
+}
+
+function overdue(s) {
+  return !!s.deadline && (Date.now() >= s.deadline || (s.untilBootMs && uptime() >= s.untilBootMs));
+}
+
+function rollbackPorts(state) {
+  try {
+    return inspect().ports;
+  } catch (e) {
+    if (
+      !Array.isArray(state.ports) ||
+      !state.ports.includes(22) ||
+      !state.ports.includes(8080) ||
+      !state.ports.every((p) => Number.isInteger(p) && p > 0 && p <= 65535)
+    )
+      throw e;
+    return state.ports;
+  }
+}
+
+function due(s, now = Date.now()) {
+  return !!((s.deadline && now >= s.deadline) || (s.nextEvent && now >= s.nextEvent));
+}
+
+function schedule(s, now) {
+  s.nextEvent = Math.min(...s.rules.flatMap((r) => [r.starts, r.expires]).filter((t) => t > now), Infinity);
+  if (!Number.isFinite(s.nextEvent)) s.nextEvent = 0;
+}
+
+function checkWatch() {
+  if (!fs.existsSync(WATCH) || Math.abs(Date.now() - fs.statSync(WATCH).mtimeMs) > 4000)
+    fail('Service firewall404-watch tidak aktif');
+}
+
+function watch() {
+  let stamp,
+    alarm = 0,
+    bootAlarm = Infinity;
+  function poll() {
+    fs.writeFileSync(WATCH, 'ok\n', { mode: 0o600 });
+    if (!fs.existsSync(STATE)) return;
+    const stat = fs.statSync(STATE),
+      key = stat.ino + '-' + stat.mtimeMs;
+    if (key !== stamp) {
+      const s = JSON.parse(read(STATE));
+      alarm = Math.min(s.deadline || Infinity, s.nextEvent || Infinity);
+      bootAlarm = s.untilBootMs || Infinity;
+      stamp = key;
+    }
+    if (Date.now() >= alarm || (bootAlarm !== Infinity && uptime() >= bootAlarm)) {
+      execFileSync('/usr/bin/node', [__filename, 'tick'], { env, stdio: 'inherit' });
+      stamp = null;
+    }
+  }
+  poll();
+  setInterval(poll, 500);
+}
+
+function backend() {
+  if (has('nft')) {
+    for (const v of [4, 6]) {
+      const cmd = xt(v);
+      if (has(cmd) && run(cmd, ['-w', '3', '-S', 'FORWARD']).includes('-P FORWARD DROP')) return 'iptables';
+    }
+    return 'nft';
+  }
+  if (!has('iptables') && !has('ip6tables')) fail('Backend firewall tidak tersedia');
+  return 'iptables';
+}
+
+function atomic(path, content, mode = 0o600) {
+  const tmp = path + '.tmp';
+  const fd = fs.openSync(
+    tmp,
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW,
+    mode,
+  );
+  try {
+    fs.writeFileSync(fd, content);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, path);
+  const parent = fs.openSync(require('node:path').dirname(path), 'r');
+  try {
+    fs.fsyncSync(parent);
+  } finally {
+    fs.closeSync(parent);
+  }
+}
+
+function revision(id) {
+  if (typeof id !== 'string' || !(/^[a-f0-9]{32}$/.test(id) || id === 'legacy')) fail('Revisi tidak valid');
+  return id;
+}
+
+function snapshot(s) {
+  if (!['nft', 'iptables'].includes(s.backend)) fail('Backend tidak valid');
+  return { backend: s.backend, revision: revision(s.revision), rules: normalize(s.rules) };
+}
+
+function load() {
+  const file = optional(STATE);
+  if (file === undefined) return { revision: 'legacy', backend: backend(), rules: [] };
+  const data = JSON.parse(file);
+  if (Array.isArray(data)) {
+    const rules = data.map((r) => ({
+      ...r,
+      sources: Array.isArray(r.sources) ? r.sources.join(',') : r.sources,
+    }));
+    return { backend: backend(), revision: 'legacy', rules: normalize(rules) };
+  }
+  const s = snapshot(data);
+  if (data.previous) {
+    s.previous = snapshot(data.previous);
+    if (data.deadline) {
+      if (!Number.isSafeInteger(data.deadline)) fail('Deadline tidak valid');
+      s.deadline = data.deadline;
+      s.untilBootMs = data.untilBootMs;
+      s.ports = data.ports;
+      if (data.sysctl) s.sysctl = data.sysctl;
+      if (data.live) s.live = data.live;
+    }
+  }
+  s.nextEvent = data.nextEvent || 0;
+  return s;
+}
+
+function save(s) {
+  atomic(STATE, JSON.stringify(s));
+}
+
+function nftOwned(v, tables) {
+  const f = v === 4 ? 'ip' : 'ip6';
+  if (!tables.some((x) => x.table?.family === f && x.table.name === 'natpanel')) return false;
+  const objects = JSON.parse(run('nft', ['-j', 'list', 'table', f, 'natpanel'])).nftables;
+  const chains = ['prerouting', 'postrouting', 'forward'];
+  // Instalasi lama belum memiliki chain input. Jika ada, wajib bertanda.
+  if (objects.some((x) => x.chain?.name === 'input')) chains.push('input');
+  for (const item of objects) {
+    if (item.metainfo || item.table) continue;
+    if (item.chain && [...chains, 'input'].includes(item.chain.name)) continue;
+    if (item.rule && owned(item.rule.comment) && [...chains, 'input'].includes(item.rule.chain)) continue;
+    fail(`Tabel ${f} natpanel memuat objek asing`);
+  }
+  if (!chains.every((c) => objects.some((x) => x.rule?.chain === c && x.rule.comment === MARK)))
+    fail('Tabel natpanel tidak memiliki penanda kepemilikan');
+  if (!objects.some((x) => x.table)) fail('Tidak dapat memeriksa tabel Firewall 404');
+  return true;
+}
+// Hanya iptables-nft berbagi transaksi netlink dengan nft.
+// Restore mengisi chain yang belum tersambung. Semua jump dialihkan bersama.
+function xtPlan(s, v, jobs, switches) {
+  const cmd = xt(v),
+    f = v === 4 ? 'ip' : 'ip6';
+  const needed = family(s.rules, v).length || family(s.previous?.rules || [], v).length;
+  if (!has(cmd) && !needed) return;
+  if (
+    !run(cmd, ['--version']).includes('(nf_tables)') ||
+    !run(cmd + '-restore', ['--version']).includes('(nf_tables)')
+  )
+    fail('Apply atomik membutuhkan iptables-nft, ip6tables-nft dan nft. Mode legacy ditolak.');
+  const count = family(s.rules, v).reduce(
+    (n, r) => n + r.sources.split(',').length * (r.proto === 'both' ? 2 : 1),
+    0,
+  );
+  if (count > 30000) fail('Terlalu banyak kombinasi sumber dan protokol untuk iptables');
+  const tables = {},
+    rules = build(s.rules, v, false, s.ports);
+  // -S juga menampilkan chain bawaan virtual pada namespace baru.
+  // Buat hanya yang belum ada di kernel, bersama jump dalam batch yang sama.
+  let chains;
+  const targets = HOOKS.map(([table, parent, base], i) => {
+    const lines = (tables[table] ??= run(cmd, ['-w', '3', '-t', table, '-S'])
+      .replaceAll('"', '')
+      .split('\n'));
+    if (lines.includes('-N ' + base)) fail('Chain lama tanpa penanda. Periksa ' + base);
+    const names = [base + '_A', base + '_B'];
+    let active = null;
+    const existing = [];
+    for (const name of names) {
+      const exists = lines.includes('-N ' + name);
+      const refs = lines.filter((line) => line.endsWith(' -j ' + name) || line.endsWith(' -g ' + name));
+      const content = lines.filter((line) => line.startsWith('-A ' + name + ' '));
+      if (!exists && !refs.length) continue;
+      if (
+        !exists ||
+        !content.length ||
+        content.some((l) => !owned(/ -m comment --comment (\S+) /.exec(l)?.[1]))
+      )
+        fail('Chain asing terdeteksi pada ' + name);
+      existing.push(name);
+      if (refs.length) {
+        if (active || refs.length !== 1 || refs[0] !== `-A ${parent} -m comment --comment ${MARK} -j ${name}`)
+          fail('Referensi asing terdeteksi pada ' + name);
+        active = name;
+      }
+    }
+    const target = names[Number(active === names[0])];
+    const prefix = `${f} ${table} ${parent}`;
+    let handle;
+    if (active) {
+      const chain = JSON.parse(run('nft', ['-j', '-a', 'list', 'chain', f, table, parent])).nftables;
+      const found = chain.filter(
+        (x) => x.rule?.comment === MARK && x.rule.expr.some((e) => e.jump?.target === active),
+      );
+      if (found.length !== 1 || !Number.isSafeInteger(found[0].rule.handle))
+        fail('Jump Firewall 404 tidak dapat diverifikasi');
+      handle = found[0].rule.handle;
+    }
+    if (rules[i].length) {
+      if (!active) {
+        chains ??= JSON.parse(run('nft', ['-j', 'list', 'chains'])).nftables;
+        const current = chains.find(
+          (x) => x.chain?.family === f && x.chain.table === table && x.chain.name === parent,
+        )?.chain;
+        const hook = parent.toLowerCase();
+        const priority = table === 'filter' ? 'filter' : parent === 'PREROUTING' ? 'dstnat' : 'srcnat';
+        if (!current) {
+          switches.push(`create chain ${prefix} { type ${table} hook ${hook} priority ${priority}; }`);
+        } else if (current.type !== table || current.hook !== hook) {
+          fail('Chain bawaan tidak kompatibel pada ' + prefix);
+        }
+      }
+      const op = active ? `replace rule ${prefix} handle ${handle}` : `add rule ${prefix}`;
+      switches.push(`${op} counter jump ${target} comment "${MARK}"`);
+    } else if (active) switches.push(`delete rule ${prefix} handle ${handle}`);
+    for (const name of existing) {
+      if (name === target && rules[i].length) continue;
+      switches.push(`flush chain ${f} ${table} ${name}`, `delete chain ${f} ${table} ${name}`);
+    }
+    return target;
+  });
+  const script = xtScript(s.rules, v, targets, s.ports);
+  if (script) jobs.push({ cmd: cmd + '-restore', args: ['-w', '5', '--noflush'], test: '--test', script });
+}
+
+function plan(s, ports, now = Date.now()) {
+  s = { ...s, rules: active(s.rules, now), ports };
+  const jobs = [],
+    switches = [];
+  const native = s.backend === 'nft',
+    old = s.previous?.backend;
+  let script = '';
+  // Siapkan chain baru tanpa menghubungkannya. Penghapusan konfigurasi lama
+  // dan aktivasi yang baru harus berada dalam transaksi nft yang sama.
+  if (!native || old === 'iptables') {
+    const target = native ? { ...s, rules: [] } : s;
+    for (const v of [4, 6]) xtPlan(target, v, jobs, switches);
+    if (switches.length) script = switches.join('\n') + '\n';
+  }
+  if (native || old === 'nft') {
+    const tables = JSON.parse(run('nft', ['-j', 'list', 'tables'])).nftables;
+    script += [4, 6].map((v) => nftScript(native ? s.rules : [], v, nftOwned(v, tables), ports)).join('');
+  }
+  if (script) jobs.push({ cmd: 'nft', args: ['-f', '-'], test: '-c', script, late: jobs.length > 0 });
+  for (const j of jobs) {
+    if (Buffer.byteLength(j.script) > LIMIT / 2) fail('Hasil ekspansi rule terlalu besar');
+    if (!j.late) run(j.cmd, [j.test, ...j.args], j.script);
+  }
+  return jobs;
+}
+
+function execute(jobs) {
+  for (const j of jobs) {
+    if (j.late) run(j.cmd, [j.test, ...j.args], j.script);
+    run(j.cmd, j.args, j.script);
+  }
+}
+
+function recover(state, rev, ports) {
+  const wanted = rev === state.revision ? snapshot(state) : state.previous;
+  if (!wanted || wanted.revision !== rev)
+    fail('Revisi SQLite dan firewall berbeda. Periksa jurnal Firewall 404.');
+  if (state.previous) {
+    const now = Date.now();
+    if (state.sysctl && rev !== state.revision) restoreForward(state.sysctl);
+    if (state.live) live.verify(run, boot(), state.live, rev !== state.revision);
+    if (!state.live || state.live.boot !== boot())
+      execute(plan({ ...wanted, previous: state }, ports, now));
+    schedule(wanted, now);
+    save(wanted);
+  }
+  return wanted;
+}
+
+function change(s, req, preview, network = { ports: [22, 8080], listeners: [] }) {
+  if (s.previous || s.revision !== revision(req.revision))
+    fail('Konfigurasi berubah atau pemulihan tertunda');
+  const rules = normalize(req.rules, req.aliases);
+  const mode = req.backend;
+  if (mode !== undefined && !['auto', 'nftables', 'iptables'].includes(mode)) fail('Backend tidak valid');
+  if (req.forwarding !== undefined && !['ipv4', 'ipv6'].includes(req.forwarding))
+    fail('Keluarga tidak valid');
+  const selected = mode === 'auto' ? backend() : mode === 'nftables' ? 'nft' : (mode ?? s.backend);
+  if (mode !== undefined) {
+    if (!has('nft')) fail('nft diperlukan untuk transaksi atomik');
+    if (selected === 'iptables' && (!has('iptables') || !has('ip6tables')))
+      fail('iptables-nft dan ip6tables-nft diperlukan');
+  }
+  const next = { backend: selected, revision: preview ? s.revision : revision(req.next), rules, previous: s };
+  if (!preview && (next.revision === s.revision || next.revision === 'legacy'))
+    fail('Revisi baru wajib berbeda');
+  const now = Date.now();
+  if (req.live !== undefined) {
+    if (preview || mode !== undefined || req.forwarding !== undefined ||
+        JSON.stringify(rules) !== JSON.stringify(s.rules))
+      fail('Edit Linux harus terpisah dari perubahan panel');
+    next.live = live.prepare(run, boot(), network.ports, req.live);
+  }
+  const jobs = next.live ? [] : plan(next, network.ports, now);
+  const warnings = conflicts(rules, network.listeners, network.ports);
+  if (preview)
+    return {
+      backend: s.backend,
+      revision: s.revision,
+      warnings,
+      protectedPorts: network.ports,
+      script: jobs.map((j) => '# ' + j.cmd + '\n' + j.script).join('\n'),
+    };
+  schedule(next, now);
+  if (next.live) checkWatch();
+  next.deadline = Date.now() + 60000;
+  next.untilBootMs = uptime() + 60000;
+  next.ports = network.ports;
+  let liveIssued = false;
+  save(next);
+  try {
+    if (req.forwarding)
+      forward(req.forwarding, (undo) => {
+        next.sysctl = undo;
+        save(next);
+      });
+    if (next.live) {
+      live.commit(run, boot(), network.ports, req.live, () => {
+        checkWatch();
+        if (overdue(next)) fail('Waktu apply habis');
+        liveIssued = true;
+      });
+      live.verify(run, boot(), next.live);
+    } else execute(jobs);
+    if (overdue(next)) fail('Waktu apply habis');
+  } catch (error) {
+    try {
+      // Jika snapshot berubah sebelum replace, belum ada rule yang perlu dikembalikan.
+      if (next.live && !liveIssued) save(s);
+      else recover(next, s.revision, network.ports);
+    } catch (recovery) {
+      fail('Rollback tertunda. Jurnal dipertahankan. ' + recovery.message);
+    }
+    throw error;
+  }
+  return { revision: next.revision, deadline: next.deadline, warnings, audit: next.live?.audit };
+}
+const V4 = '/proc/sys/net/ipv4/ip_forward',
+  V6 = '/proc/sys/net/ipv6/conf/';
+const CONF = '/etc/sysctl.d/99-natpanel.conf';
+// Penanda kepemilikan sysctl harus tetap cocok dengan instalasi sebelumnya.
+const HEADER = '# Managed by NATPanel v2\n';
+function restoreForward(undo) {
+  if (!Array.isArray(undo.entries)) fail('Jurnal forwarding tidak valid');
+  for (const [path, value] of [...undo.entries].reverse()) {
+    if (
+      !(
+        path === V4 ||
+        path === V6 + 'all/forwarding' ||
+        /^\/proc\/sys\/net\/ipv6\/conf\/[a-zA-Z0-9_][\w.@-]{0,14}\/accept_ra$/.test(path)
+      ) ||
+      !['0', '1', '2'].includes(value)
+    )
+      fail('Jurnal sysctl tidak valid');
+    if (fs.existsSync(path) && read(path).trim() !== value) fs.writeFileSync(path, value + '\n');
+  }
+  const current = optional(CONF);
+  if (current !== undo.old && current !== undo.config) fail('File sysctl telah diubah pihak lain');
+  if (current !== undo.old) {
+    if (undo.old === undefined) fs.unlinkSync(CONF);
+    else atomic(CONF, undo.old, 0o644);
+  }
+}
+
+function forward(which, journal) {
+  if (!['ipv4', 'ipv6'].includes(which)) fail('Keluarga IP tidak valid');
+  const old = optional(CONF);
+  if (old !== undefined && !old.startsWith(HEADER) && old.trim() !== 'net.ipv4.ip_forward=1')
+    fail('File sysctl bukan milik Firewall 404');
+  const before = new Map(),
+    writes = new Map();
+  const add = (path, value) => {
+    before.set(path, read(path).trim());
+    writes.set(path, value);
+  };
+  const v4 = which === 'ipv4' || old?.includes('net.ipv4.ip_forward=1');
+  const v6 = which === 'ipv6' || old?.includes('net.ipv6.conf.all.forwarding=1');
+  let config = HEADER;
+  if (v4) config += 'net.ipv4.ip_forward=1\n';
+  if (which === 'ipv4') add(V4, '1');
+  if (v6) {
+    // Lindungi interface yang menerima RA sebelum mengubah mode router.
+    for (const name of ['default', 'all', ...ifaces().sort()]) {
+      if (!/^[\w.@-]{1,15}$/.test(name)) fail('Nama interface tidak aman untuk sysctl');
+      const path = V6 + name + '/accept_ra';
+      if (!['1', '2'].includes(optional(path)?.trim())) continue;
+      config += `net/ipv6/conf/${name}/accept_ra=2\n`;
+      add(path, '2');
+    }
+    config += 'net.ipv6.conf.all.forwarding=1\n';
+    add(V6 + 'all/forwarding', '1');
+  }
+  if (journal) journal({ old, config, entries: [...before] });
+  const done = [];
+  try {
+    for (const [path, val] of writes) {
+      if (before.get(path) === val) continue;
+      fs.writeFileSync(path, val + '\n');
+      done.push(path);
+      if (read(path).trim() !== val) fail('Verifikasi sysctl gagal');
+    }
+    atomic(CONF, config, 0o644);
+  } catch (e) {
+    const errors = [];
+    for (const path of done.reverse()) {
+      try {
+        fs.writeFileSync(path, before.get(path) + '\n');
+      } catch {
+        errors.push(path);
+      }
+    }
+    if (optional(CONF) !== old) {
+      if (old === undefined) fs.unlinkSync(CONF);
+      else atomic(CONF, old, 0o644);
+    }
+    if (errors.length) fail('Gagal memulihkan sysctl ' + errors.join(', '));
+    throw e;
+  }
+  return {};
+}
+
+function input() {
+  const buf = Buffer.alloc(65536),
+    parts = [];
+  let size = 0,
+    n;
+  while ((n = fs.readSync(0, buf, 0, buf.length, null)) > 0) {
+    if ((size += n) > LIMIT) fail('Input terlalu besar');
+    parts.push(Buffer.from(buf.subarray(0, n)));
+  }
+  const req = JSON.parse(Buffer.concat(parts).toString('utf8'));
+  if (!req || Array.isArray(req) || typeof req !== 'object') fail('Objek JSON wajib');
+  return req;
+}
+
+function request(cmd) {
+  const req = input();
+  const common = ['rules', 'aliases', 'revision'];
+  const allowed = {
+    sync: [...common, 'base', 'confirm'],
+    preview: common,
+    apply: [...common, 'next', 'backend', 'forwarding', 'live'],
+  }[cmd];
+  if (!Array.isArray(allowed) || Object.keys(req).some((k) => !allowed.includes(k)))
+    fail('Argumen JSON tidak dikenal');
+  return req;
+}
+
+function firewallStatus(state) {
+  const { ports, listeners } = inspect();
+  let counters;
+  try {
+    counters = hits(state);
+  } catch {
+    counters = null;
+  }
+  return {
+    backend: state.backend,
+    revision: state.revision,
+    pending: !!state.previous,
+    deadline: state.deadline || 0,
+    protectedPorts: ports,
+    counters,
+    warnings: conflicts(state.rules, listeners, ports),
+    now: Date.now(),
+    interfaces: ifaces(),
+    ipForward: read(V4).trim() === '1',
+    ipv6Available: fs.existsSync(V6 + 'all/forwarding'),
+    ipForward6: optional(V6 + 'all/forwarding')?.trim() === '1',
+    managed6: !!optional(CONF)?.includes('net.ipv6.conf.all.forwarding=1'),
+  };
+}
+
+function synchronize(state, req) {
+  const rev = revision(req.revision);
+  if (req.base !== undefined) revision(req.base);
+  if (req.confirm !== undefined && typeof req.confirm !== 'boolean') fail('Konfirmasi tidak valid');
+  const rules = normalize(req.rules, req.aliases);
+  if (!state.previous && req.base === state.revision && rev !== state.revision) return { rolledBack: true };
+  const target = state.revision === rev ? state : state.previous;
+  if (!target || target.revision !== rev) fail('Revisi SQLite dan firewall berbeda');
+  if (!state.previous && !fs.existsSync(STATE) && !rules.length) save(state);
+  if (JSON.stringify(target.rules) !== JSON.stringify(rules)) {
+    // Snapshot v2/v3 belum menyimpan ID. Cocokkan semua kolom lainnya.
+    const oldIDs =
+      target.rules.every((r) => r.id === undefined) &&
+      JSON.stringify(target.rules) === JSON.stringify(rules.map(({ id, ...r }) => r));
+    if (oldIDs && state.previous && !state.deadline) state = recover(state, rev, rollbackPorts(state));
+    if (state.previous || (!oldIDs && (rev !== 'legacy' || fs.existsSync(STATE))))
+      fail('Rule SQLite dan state helper berbeda');
+    const initial = { ...state, rules },
+      now = Date.now();
+    const jobs = plan(initial, inspect().ports, now);
+    schedule(initial, now);
+    save({ ...initial, previous: state });
+    execute(jobs);
+    save(initial);
+  } else if (state.previous && rev === state.revision && state.deadline) {
+    if (!req.confirm) return { deadline: state.deadline };
+    if (state.live && !overdue(state)) live.verify(run, boot(), state.live);
+    if (overdue(state)) {
+      recover(state, state.previous.revision, rollbackPorts(state));
+      return { rolledBack: true };
+    }
+    save({ ...snapshot(state), nextEvent: state.nextEvent });
+  } else if (state.previous) recover(state, rev, rollbackPorts(state));
+  return {};
+}
+
+function main(cmd) {
+  let state = load();
+  if (state.deadline && (cmd === 'restore' || overdue(state))) {
+    state = recover(state, state.previous.revision, rollbackPorts(state));
+    if (cmd === 'restore' || cmd === 'tick') return {};
+  }
+  if (cmd === 'restore' || cmd === 'tick') {
+    if (fs.existsSync(STATE) && (cmd === 'restore' || due(state))) {
+      const now = Date.now(),
+        target = state.previous && !state.deadline ? { ...state.previous, previous: state } : state;
+      execute(plan(target, inspect().ports, now));
+      schedule(state, now);
+      save(state);
+    }
+    return {};
+  }
+  if (cmd === 'status') return firewallStatus(state);
+  if (cmd === 'live') return live.inventory(run, optional, boot(), inspect().ports);
+  const req = request(cmd);
+  if (cmd === 'sync') return synchronize(state, req);
+  if (cmd === 'apply') checkWatch();
+  if (cmd === 'preview' || cmd === 'apply') return change(state, req, cmd === 'preview', inspect());
+  fail('Perintah tidak dikenal');
+}
+if (require.main === module) {
+  try {
+    const cmd = process.argv[2];
+    if (process.argv.length === 3) {
+      fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+      // flock melepaskan kunci secara otomatis jika proses berhenti.
+      if (cmd === 'watch') watch();
+      else
+        execFileSync(
+          '/usr/bin/flock',
+          ['-w', '10', DIR + '/lock', '/usr/bin/node', __filename, cmd, 'locked'],
+          { env, stdio: 'inherit' },
+        );
+    } else if (process.argv.length === 4 && process.argv[3] === 'locked') {
+      console.log(JSON.stringify(main(cmd)));
+    } else fail('Argumen tidak valid');
+  } catch (e) {
+    if (process.argv.length !== 3) console.error(String(e.stderr || e.message).slice(0, 1200));
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { change, recover, plan, forward, main, inspect, hits, due, schedule, restoreForward };

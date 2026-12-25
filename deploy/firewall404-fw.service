@@ -1,0 +1,12 @@
+[Unit]
+Description=Pulihkan rule Firewall 404 saat boot
+After=network-online.target nftables.service netfilter-persistent.service ufw.service firewalld.service docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/local/sbin/natpanel-fw restore
+
+[Install]
+WantedBy=multi-user.target

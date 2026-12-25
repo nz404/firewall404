@@ -1,0 +1,20 @@
+[Unit]
+Description=Firewall 404 web
+Requires=firewall404-fw.service firewall404-watch.service
+After=network.target firewall404-fw.service firewall404-watch.service
+
+[Service]
+User=natpanel
+Group=natpanel
+WorkingDirectory=/opt/natpanel
+EnvironmentFile=/etc/natpanel.env
+ExecStart=/usr/bin/node /opt/natpanel/server.js
+Restart=on-failure
+StateDirectory=natpanel
+StateDirectoryMode=0700
+PrivateTmp=true
+ProtectHome=true
+# Jangan set NoNewPrivileges=true: sudo ke helper akan gagal.
+
+[Install]
+WantedBy=multi-user.target

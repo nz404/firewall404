@@ -1,0 +1,14 @@
+[Unit]
+Description=Firewall 404 firewall deadlines and schedules
+After=firewall404-fw.service
+Requires=firewall404-fw.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/natpanel-fw watch
+Restart=always
+RestartSec=1
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

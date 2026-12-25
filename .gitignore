@@ -1,0 +1,33 @@
+# Dependensi, pengujian lokal dan hasil uji
+node_modules/
+/test/
+coverage/
+.nyc_output/
+*.log
+
+# Konfigurasi lokal, kunci, dan data runtime
+.env
+.env.*
+!.env.example
+natpanel.env
+*.pem
+*.key
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+/rules.json
+/backups/
+natpanel-backup*.json
+firewall-404-backup*.json
+
+# Arsip lokal dan berkas editor
+*.zip
+*.tar.gz
+*.tgz
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
