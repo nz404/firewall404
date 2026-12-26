@@ -1,27 +1,71 @@
-# Dependensi, pengujian lokal dan hasil uji
-node_modules/
+# Build dan pengujian lokal
+/bin/
+/dist/
+/firewall404ctl
+*.deb
+*.rpm
+*.test
+/firewall404-migrate
+/firewall404
+/firewall404d
+*.exe
 /test/
+*_test.go
 coverage/
-.nyc_output/
+coverage.out
 *.log
 
-# Konfigurasi lokal, kunci, dan data runtime
+# Konfigurasi lokal dan kredensial
 .env
 .env.*
+*.env
+*.env.*
 !.env.example
-natpanel.env
+!*.env.example
+.envrc
+.envrc.*
+secrets/
+*.secret
+*.secrets
+*.token
+*.credentials
+*credentials*.json
+secret.json
+secrets.json
 *.pem
 *.key
+*.p12
+*.pfx
+*.jks
+*.kdbx
+*.age
+*.crt
+*.der
+id_rsa
+id_ed25519
+
+# SQLite, jurnal dan backup rule
 *.db
 *.db-*
 *.sqlite
 *.sqlite-*
 *.sqlite3
 *.sqlite3-*
-/rules.json
-/backups/
-natpanel-backup*.json
-firewall-404-backup*.json
+rules.json
+rules.json.*
+rules-*.json
+*.rules
+*.rules.v4
+*.rules.v6
+*.nft
+*.bak
+*.backup
+*.dump
+backup/
+backups/
+/snapshot/
+/staging/
+firewall404-backup*.json
 
 # Arsip lokal dan berkas editor
 *.zip

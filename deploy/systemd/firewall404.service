@@ -1,0 +1,42 @@
+[Unit]
+Description=Firewall 404 web panel
+Wants=firewall404d.service network-online.target
+After=network-online.target firewall404d.service
+PartOf=firewall404d.service
+StartLimitIntervalSec=120
+StartLimitBurst=15
+
+[Service]
+Type=exec
+User=firewall404
+Group=firewall404
+EnvironmentFile=/etc/firewall404/firewall404.env
+ExecStart=/usr/bin/firewall404
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=45s
+StateDirectory=firewall404
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+InaccessiblePaths=-/var/lib/firewall404d
+
+[Install]
+WantedBy=multi-user.target

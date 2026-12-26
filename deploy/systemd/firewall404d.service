@@ -1,0 +1,46 @@
+[Unit]
+Description=Firewall 404 firewall and NAT daemon
+After=local-fs.target systemd-sysctl.service nftables.service netfilter-persistent.service ufw.service firewalld.service docker.service ssh.service sshd.service
+Before=firewall404.service
+StartLimitIntervalSec=120
+StartLimitBurst=8
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=root
+Group=root
+EnvironmentFile=/etc/firewall404/firewall404.env
+ExecStart=/usr/sbin/firewall404d
+Restart=on-failure
+RestartSec=2s
+WatchdogSec=60s
+TimeoutStartSec=120s
+TimeoutStopSec=100s
+KillMode=mixed
+RuntimeDirectory=firewall404
+RuntimeDirectoryMode=0750
+StateDirectory=firewall404d
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+ReadOnlyPaths=/proc/sys
+ReadWritePaths=/proc/sys/net/ipv4/conf -/proc/sys/net/ipv6/conf
+InaccessiblePaths=-/var/lib/firewall404
+
+[Install]
+WantedBy=multi-user.target

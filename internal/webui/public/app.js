@@ -1,0 +1,838 @@
+'use strict';
+const $ = (id) => document.getElementById(id),
+  ruleEditor = $('editor');
+let csrf = '',
+  state = { rules: [] },
+  me = {},
+  expiry,
+  settingsOpen = false,
+  linuxOpen = false,
+  pane = 'account';
+const admin = () => me.role === 'admin';
+
+let noticeTimer;
+function notify(message, transient = false) {
+  clearTimeout(noticeTimer);
+  $('msg').textContent = message;
+  if (transient) noticeTimer = setTimeout(() => notify(''), 4000);
+}
+async function api(url, body) {
+  const r = await fetch(
+    '/api/' + url,
+    body === undefined
+      ? {}
+      : {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+          body: JSON.stringify(body),
+        },
+  );
+  const d = await r.json();
+  if (!r.ok) {
+    if (r.status === 401 && url !== 'login') {
+      if (csrf) location.reload();
+      else show(false);
+    }
+    const error = new Error(tr(d.error));
+    error.endpoint = url;
+    error.status = r.status;
+    throw error;
+  }
+  if (d.warning) notify(tr(d.warning));
+  if (d.signedOut) location.reload();
+  return d;
+}
+const show = (on) => {
+  $('app').hidden = !on;
+  $('login').hidden = on;
+};
+const run = (fn) => async (e) => {
+  e?.preventDefault();
+  notify('');
+  $('loginError').textContent = '';
+  try {
+    await fn(e);
+  } catch (x) {
+    if ($('login').hidden) notify(x.message);
+    else $('loginError').textContent = x.message;
+  }
+};
+const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+const action = (label, fn, danger = false) => {
+  const button = el('button', label);
+  button.type = 'button';
+  button.onclick = run(fn);
+  if (danger) button.className = 'danger';
+  return button;
+};
+
+// Tenggat konfirmasi dan perubahan firewall.
+let alarm, localDeadline;
+const localTime = (ms) => {
+  if (!ms) return '';
+  const d = new Date(ms);
+  return new Date(ms - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+};
+
+function readRuleForm() {
+  const data = Object.fromEntries(new FormData(ruleEditor));
+  data.id = Number(data.id) || undefined;
+  data.enabled = ruleEditor.elements.enabled.checked;
+  data.logging = Number(ruleEditor.elements.logging.checked);
+  for (const k of ['priority', 'rate', 'connections']) data[k] = Number(data[k] || 0);
+  for (const k of ['starts', 'expires']) data[k] = data[k] ? new Date(data[k]).getTime() : 0;
+  return data;
+}
+
+function pending() {
+  clearInterval(alarm);
+  $('pending').hidden = !state.deadline;
+  $('confirm').hidden = $('revert').hidden = !state.canConfirm;
+  if (!state.deadline) return;
+  $('pendingHelp').textContent = state.canConfirm
+    ? tr('Uji koneksi baru sebelum konfirmasi. Tanpa konfirmasi, perubahan akan dibatalkan otomatis.',
+      'Test a new connection before confirming. Unconfirmed changes roll back automatically.')
+    : tr('Hanya sesi yang menerapkan perubahan dapat mengonfirmasi.', 'Only the original session can confirm.');
+  localDeadline = performance.now() + state.deadline - state.now;
+  function tick() {
+    const seconds = Math.max(0, Math.ceil((localDeadline - performance.now()) / 1000));
+    $('countdown').textContent = tr('Konfirmasi perubahan', 'Confirm changes') + ' · ' + seconds + ' s';
+    if (!seconds) {
+      clearInterval(alarm);
+      if ($('auth').open) $('auth').close();
+      run(load)();
+    }
+  }
+  alarm = setInterval(tick, 300);
+  tick();
+}
+for (const [id, route] of [
+  ['confirm', 'confirm'],
+  ['revert', 'cancel'],
+]) {
+  $(id).onclick = run(async () => {
+    try {
+      await secure(route, { revision: state.revision }, $(id).textContent);
+    } finally {
+      await load();
+    }
+  });
+}
+$('refreshRules').onclick = run(load);
+const describe = (warnings) =>
+  (warnings || [])
+    .map((w) =>
+      w
+        .replace('management', tr('port dilindungi', 'protected port'))
+        .replace('listen', tr('service lokal', 'local listener')),
+    )
+    .join('\n');
+function aliasView() {
+  const aliases = state.aliases || [],
+    editor = $('aliasEditor');
+  editor.reset();
+  for (const k of ['source_alias', 'port_alias']) {
+    const choices = aliases.filter((a) => (k === 'source_alias' ? a.sources || a.sources6 : a.ports));
+    ruleEditor.elements[k].replaceChildren(
+      new Option(tr('Manual', 'Manual'), ''),
+      ...choices.map((a) => new Option(a.name, a.name)),
+    );
+  }
+  $('aliasList').replaceChildren(
+    ...aliases.map((a) => {
+      const row = el('li', ''),
+        info = el('div', '');
+      info.append(
+        el('strong', a.name),
+        el('small', [a.sources, a.sources6, a.ports].filter(Boolean).join(' · ')),
+      );
+      row.append(info);
+      if (admin())
+        row.append(
+          action('Edit', () => {
+            for (const [k, v] of Object.entries(a)) editor.elements[k].value = v;
+            editor.elements.name.readOnly = true;
+          }),
+          action(
+            tr('Hapus', 'Delete'),
+            async () => {
+              await secure(
+                'aliases',
+                { operation: 'delete', name: a.name },
+                tr('Hapus alias', 'Delete alias') + ' · ' + a.name,
+              );
+              await load();
+            },
+            true,
+          ),
+        );
+      return row;
+    }),
+  );
+  $('ports').textContent = (state.protectedPorts || []).join(', ') || '—';
+  $('conflict').hidden = !state.warnings?.length;
+  $('conflictSummary').textContent =
+    tr('Potensi konflik port', 'Potential port conflicts') + ' · ' + (state.warnings || []).length;
+  $('warnings').textContent = describe(state.warnings);
+}
+$('aliasEditor').onreset = (e) => {
+  e.target.elements.name.readOnly = false;
+};
+$('aliasEditor').onsubmit = run(async (e) => {
+  const data = fields(e.target);
+  data.operation = e.target.elements.name.readOnly ? 'update' : 'create';
+  await secure('aliases', data, tr('Simpan alias') + ' · ' + data.name);
+  await load();
+});
+const templates = {
+  web: ['Web', 'tcp', '80,443'],
+  ssh: ['SSH', 'tcp', '22'],
+  wg: ['WireGuard', 'udp', '51820'],
+  rdp: ['RDP', 'both', '3389'],
+};
+for (const button of document.querySelectorAll('[data-quick]'))
+  button.onclick = () => {
+    const [name, proto, dport] = templates[button.dataset.quick];
+    openRuleEditor({
+      name,
+      type: 'filter',
+      family: 'both',
+      chain: 'input',
+      action: 'accept',
+      proto,
+      dport,
+      enabled: true,
+    });
+  };
+function ruleStatus(rule, now) {
+  if (!rule.enabled) return 'off';
+  if (rule.expires && rule.expires <= now) return 'expired';
+  if (rule.starts > now) return 'planned';
+  return 'active';
+}
+
+function detailsFor(r) {
+  const count = state.counters?.[r.id];
+  const stats = state.counters ? `${count?.packets || 0} hit · ${count?.bytes || 0} B` : '—';
+  const date = (ms) => new Date(ms).toLocaleString(language === 'en' ? 'en-GB' : 'id-ID');
+  return [
+    `#${r.id}`,
+    tr('Prioritas', 'Priority') + ' ' + r.priority,
+    r.starts ? date(r.starts) : '',
+    r.expires ? '→ ' + date(r.expires) : '',
+    r.rate ? r.rate + '/s' : '',
+    r.connections ? tr('koneksi', 'connections') + ' ' + r.connections : '',
+    r.logging ? 'LOG' : '',
+    stats,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+async function load() {
+  me = await api('me');
+  csrf = me.csrf;
+  clearTimeout(expiry);
+  expiry = setTimeout(() => location.reload(), Math.max(1000, me.remainingMs));
+  appearance(me.lang, me.theme);
+  show(true);
+  $('avatar').textContent = me.user.charAt(0).toUpperCase();
+  $('identity').replaceChildren(el('strong', me.user), el('small', me.role));
+  for (const el of document.querySelectorAll('[data-admin]')) el.hidden = !admin();
+  state = await api('state');
+  renderNetworkStatus();
+  ruleEditor.hidden = true;
+  pending();
+  aliasView();
+  draw();
+  if (settingsOpen) await settings();
+  if (linuxOpen && admin()) await refreshLinux();
+}
+
+function renderNetworkStatus() {
+  const flag = (on) => (on ? tr('aktif', 'on') : tr('mati', 'off'));
+  const backend = state.backend === 'nft' ? 'nftables' : state.backend;
+  const ipv6 = state.ipv6Available ? flag(state.ipForward6) : tr('tidak tersedia', 'unavailable');
+  const journal =
+    state.pending && !state.deadline ? tr('Jurnal menunggu pemulihan', 'Journal recovery pending') : '';
+  $('info').hidden = !journal;
+  $('info').textContent = journal;
+  $('netStatus').textContent = [backend, 'Forwarding IPv4 ' + flag(state.ipForward), 'IPv6 ' + ipv6, journal]
+    .filter(Boolean)
+    .join(' · ');
+  $('engine').textContent = backend;
+  for (const [id, family, enabled, managed] of [
+    ['ipf', 'IPv4', state.ipForward, state.managed4],
+    ['ipf6', 'IPv6', state.ipForward6, state.managed6],
+  ]) {
+    const button = $(id);
+    button.hidden = !admin() || (id === 'ipf6' && !state.ipv6Available);
+    button.disabled = state.pending || (enabled && managed);
+    button.textContent = family + ' · ' + (enabled && managed
+      ? tr('Permanen', 'Persistent')
+      : enabled ? tr('Permanenkan', 'Make persistent') : tr('Aktifkan', 'Enable'));
+  }
+  $('forwarding').replaceChildren(
+    ...[
+      ['IPv4', state.ipForward, flag(state.ipForward)],
+      ['IPv6', state.ipv6Available && state.ipForward6, ipv6],
+    ].map(([name, on, label]) => {
+      const item = el('span', name);
+      item.className = on ? 'on' : '';
+      item.append(el('small', label));
+      return item;
+    }),
+  );
+  for (const n of ['in_if', 'out_if'])
+    ruleEditor.elements[n].replaceChildren(
+      new Option(n === 'in_if' ? tr('Semua', 'All') : tr('Pilih interface', 'Select interface'), ''),
+      ...state.interfaces.map((i) => new Option(i)),
+    );
+}
+
+function ruleDescription(r, v) {
+  const suffix = v === 6 ? '6' : '';
+  const src = r.source_alias
+    ? '@' + r.source_alias
+    : r['sources' + suffix] || tr('semua sumber', 'all sources');
+  const addr = r['dest_ip' + suffix];
+  const dest = v === 6 && addr ? `[${addr}]` : addr;
+  const dport = r.port_alias ? '@' + r.port_alias : r.dport;
+  if (r.type === 'filter') {
+    const interfaces = r.in_if || r.out_if ? ' · ' + (r.in_if || '*') + ' / ' + (r.out_if || '*') : '';
+    return `IPv${v} ${r.chain.toUpperCase()} ${r.action.toUpperCase()} ${r.proto.toUpperCase()} ${src} → ${dport || '*'}${interfaces}`;
+  }
+  const port = r.dest_port || dport;
+  const target =
+    r.type === 'redirect'
+      ? `${tr('lokal', 'local')}:${port}`
+      : r.type === 'dnat'
+        ? `${dest}:${port}`
+        : `${r.out_if} ${r['to_source' + suffix] || ''}`;
+  const from = ['dnat', 'redirect'].includes(r.type) ? `${r.in_if || '*'} :${dport}` : '';
+  return `IPv${v} ${r.type} ${r.proto} ${src} ${from} → ${target}`;
+}
+
+function renderRule(r, searching, status) {
+  const li = el('li'),
+    info = el('div');
+  li.className = r.enabled ? '' : 'off';
+  const title = el('div', '');
+  title.className = 'ruleTitle';
+  const badge = el('span', $('statusFilter').querySelector('option[value="' + status + '"]').textContent);
+  badge.className = 'badge ' + status;
+  title.append(el('strong', (r.grp ? r.grp + ' / ' : '') + r.name), badge);
+  info.append(title);
+  for (const v of [4, 6]) {
+    if (r.family !== 'both' && r.family !== 'ipv' + v) continue;
+    info.append(el('code', ruleDescription(r, v)));
+  }
+  const metrics = el('small', detailsFor(r));
+  metrics.className = 'stat';
+  info.append(el('small', r.note), metrics);
+  li.append(info);
+  const controls = el('div', '');
+  controls.className = 'actions';
+  if (admin()) li.append(controls);
+  if (admin() && !searching) {
+    for (const [direction, symbol] of [
+      ['up', '↑'],
+      ['down', '↓'],
+    ]) {
+      const move = action(symbol, async () => {
+        await secure(
+          'move',
+          { id: r.id, direction, revision: state.revision },
+          tr('Ubah prioritas', 'Reorder rule') + ' · ' + r.name,
+        );
+        await load();
+      });
+      move.title = direction === 'up' ? tr('Naik', 'Move up') : tr('Turun', 'Move down');
+      move.disabled = (direction === 'up' ? state.rules[0] : state.rules.at(-1)) === r;
+      move.setAttribute('aria-label', move.title);
+      controls.append(move);
+    }
+  }
+  if (admin())
+    controls.append(
+      action(r.enabled ? tr('Nonaktifkan', 'Disable') : tr('Aktifkan', 'Enable'), async () => {
+        await secure(
+          'rules',
+          { ...r, enabled: !r.enabled, previewRevision: state.revision },
+          tr('Ubah status rule', 'Change rule status') + ' · ' + r.name,
+        );
+        await load();
+      }),
+      action('Edit', () => openRuleEditor(r)),
+      action(tr('Hapus', 'Delete'), async () => {
+        await secure('delete', { id: r.id }, tr('Hapus rule', 'Delete rule') + ' · ' + r.name);
+        await load();
+      }),
+    );
+  return li;
+}
+
+function draw() {
+  const search = $('find').value.toLowerCase();
+  const status = $('statusFilter').value;
+  const now = Date.now();
+  const rows = state.rules.map((rule) => ({ rule, status: ruleStatus(rule, now) }));
+  const active = rows.filter((row) => row.status === 'active').length;
+  $('activeCount').replaceChildren(document.createTextNode(String(active)), el('small', ' / ' + rows.length));
+  const items = rows
+    .filter((row) => status === 'all' || status === row.status)
+    .filter(({ rule }) => (rule.name + ' ' + rule.grp).toLowerCase().includes(search))
+    .map((row) => renderRule(row.rule, Boolean(search) || status !== 'all', row.status));
+  $('resultCount').textContent = items.length;
+  if (!items.length) {
+    const empty = el('li', '');
+    empty.className = 'empty';
+    const icon = (
+      rows.length ? $('find').previousElementSibling : document.querySelector('.tile .icon')
+    ).cloneNode(true);
+    empty.append(
+      icon,
+      el(
+        'strong',
+        rows.length
+          ? tr('Tidak ada rule yang cocok.', 'No matching rules.')
+          : tr('Belum ada rule', 'No rules yet'),
+      ),
+    );
+    if (rows.length)
+      empty.append(
+        action(tr('Hapus filter', 'Clear filters'), () => {
+          $('find').value = '';
+          $('statusFilter').value = 'all';
+          draw();
+        }),
+      );
+    else if (admin())
+      empty.append(
+        el(
+          'small',
+          tr('Pilih template cepat atau tambah rule baru.', 'Choose a quick template or add a new rule.'),
+        ),
+      );
+    items.push(empty);
+  }
+  $('list').replaceChildren(...items);
+}
+
+$('statusFilter').onchange = draw;
+document.addEventListener('click', (event) => {
+  if (!event.target.closest('#backups')) $('backups').open = false;
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && $('backups').open) {
+    $('backups').open = false;
+    $('backups').querySelector('summary').focus();
+  }
+});
+
+// Editor dan preview memakai revisi yang sama sampai isian berubah.
+let previewed = '',
+  previewRevision;
+function updateFields() {
+  const f = ruleEditor.elements.family.value,
+    t = ruleEditor.elements.type.value;
+  const incoming = ['dnat', 'redirect'].includes(t);
+  function field(k, visible, required = false) {
+    const i = ruleEditor.elements[k];
+    i.disabled = !visible;
+    i.closest('label').hidden = !visible;
+    i.required = visible && required;
+  }
+  const filter = t === 'filter',
+    ports = ruleEditor.elements.proto.value !== 'all';
+  const limits = filter && ports && ruleEditor.elements.action.value === 'accept';
+  field('chain', filter, true);
+  field('action', filter, true);
+  field('rate', limits);
+  field('connections', limits);
+  field('in_if', incoming || filter);
+  field('out_if', filter ? ruleEditor.elements.chain.value === 'forward' : !incoming, !filter);
+  field('port_alias', incoming || (filter && ports));
+  field('dport', (incoming || (filter && ports)) && !ruleEditor.elements.port_alias.value, incoming);
+  field('dest_port', incoming, t === 'redirect');
+  ruleEditor.elements.proto.querySelector('[value="all"]').disabled = incoming;
+  for (const v of [4, 6]) {
+    const use = f === 'both' || f === 'ipv' + v,
+      s = v === 4 ? '' : '6';
+    field('sources' + s, use && !ruleEditor.elements.source_alias.value);
+    field('dest_ip' + s, use && t === 'dnat', true);
+    field('to_source' + s, use && t === 'snat', true);
+  }
+  previewed = '';
+  $('save').disabled = true;
+  $('script').textContent = '';
+}
+
+function openRuleEditor(r) {
+  $('editorTitle').textContent = r?.id ? tr('Edit rule', 'Edit rule') : tr('Tambah rule');
+  ruleEditor.reset();
+  ruleEditor.elements.id.value = '';
+  ruleEditor.hidden = false;
+  if (r)
+    for (const [k, v] of Object.entries(r)) {
+      const i = ruleEditor.elements[k];
+      if (!i) continue;
+      if (k === 'enabled' || k === 'logging') i.checked = !!v;
+      else if (k === 'starts' || k === 'expires') i.value = localTime(v);
+      else if (['chain', 'action'].includes(k) && !v) continue;
+      else {
+        if ((k === 'in_if' || k === 'out_if') && v && !state.interfaces.includes(v))
+          i.add(new Option(v + tr(' (tidak tersedia)', ' (unavailable)'), v));
+        i.value = v ?? '';
+      }
+    }
+  updateFields();
+  ruleEditor.scrollIntoView();
+}
+ruleEditor.oninput = updateFields;
+for (const k of ['family', 'proto', 'action', 'chain', 'source_alias', 'port_alias'])
+  ruleEditor.elements[k].onchange = updateFields;
+ruleEditor.elements.type.onchange = () => {
+  ruleEditor.elements.proto.value = ['dnat', 'redirect', 'filter'].includes(ruleEditor.elements.type.value)
+    ? 'tcp'
+    : 'all';
+  updateFields();
+};
+$('preview').onclick = run(async () => {
+  if (!ruleEditor.reportValidity()) return;
+  const data = readRuleForm(),
+    key = JSON.stringify(data);
+  const p = await api('preview', { ...data, revision: state.revision });
+  if (key !== JSON.stringify(readRuleForm()) || ruleEditor.hidden) return;
+  $('script').textContent =
+    (p.warnings?.length
+      ? tr('Potensi konflik', 'Potential conflicts') + '\n' + describe(p.warnings) + '\n\n'
+      : '') + (p.script || tr('Tidak ada rule aktif'));
+  previewRevision = p.revision;
+  previewed = key;
+  $('save').disabled = false;
+});
+ruleEditor.onsubmit = run(async () => {
+  const data = readRuleForm();
+  if (previewed !== JSON.stringify(data))
+    throw new Error(tr('Lihat preview terbaru terlebih dahulu', 'Preview the latest changes first'));
+  await secure('rules', { ...data, previewRevision }, tr('Terapkan rule', 'Apply rule') + ' · ' + data.name);
+  ruleEditor.hidden = true;
+  await load();
+});
+$('add').onclick = () => openRuleEditor();
+$('cancel').onclick = () => (ruleEditor.hidden = true);
+$('find').oninput = draw;
+function revealPassword(visible) {
+  $('loginPassword').type = visible ? 'text' : 'password';
+  $('reveal').setAttribute('aria-pressed', String(visible));
+}
+$('reveal').onclick = () => revealPassword($('loginPassword').type === 'password');
+$('login').onsubmit = run(async (e) => {
+  if ($('signIn').disabled) return;
+  $('signIn').disabled = true;
+  revealPassword(false);
+  try {
+    await api('login', fields(e.target));
+    e.target.reset();
+    await load();
+  } catch (error) {
+    if (error.status === 401 && error.endpoint === 'login') {
+      $('loginCode').value = '';
+      if (error.message === tr('Masukkan kode 2FA')) $('loginCode').focus();
+    }
+    if (error.status === 401 && error.endpoint === 'me') {
+      throw new Error(
+        tr(
+          'Sesi tidak terbaca. Periksa cookie browser dan gunakan HTTPS atau tunnel SSH.',
+          'Session unavailable. Check browser cookies and use HTTPS or an SSH tunnel.',
+        ),
+      );
+    }
+    throw error;
+  } finally {
+    $('signIn').disabled = false;
+  }
+});
+$('logout').onclick = run(async () => {
+  await api('logout', {});
+  location.reload();
+});
+$('loginLang').onchange = (e) => appearance(e.target.value, document.documentElement.dataset.theme);
+const fields = (form) => Object.fromEntries(new FormData(form));
+function secure(url, data, title, reset = false) {
+  if (
+    state.deadline &&
+    ['live', 'rules', 'delete', 'aliases', 'backend', 'ipforward', 'restore', 'rollback', 'move'].includes(url)
+  )
+    throw Error(tr('Konfirmasi atau batalkan perubahan sebelumnya'));
+  return new Promise((resolve, reject) => {
+    const auth = $('auth'),
+      form = $('authForm');
+    form.reset();
+    $('actionTitle').textContent = title;
+    $('resetLabel').hidden = !reset;
+    form.elements.newPassword.disabled = !reset;
+    form.elements.newPassword.required = reset;
+    let sent = false;
+    auth.onclose = () => {
+      form.reset();
+      if (!sent) reject(new Error(''));
+    };
+    $('abort').onclick = () => auth.close();
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      sent = true;
+      const body = { ...data, ...fields(form) };
+      if (['rules', 'aliases', 'delete', 'move', 'backend', 'restore', 'rollback'].includes(url))
+        body.revision = state.revision;
+      form.reset();
+      auth.close();
+      resolve(api(url, body));
+    };
+    auth.showModal();
+    form.elements[reset ? 'newPassword' : 'password'].focus();
+  });
+}
+$('undo').onclick = run(async () => {
+  await secure('rollback', {}, tr('Batalkan perubahan terakhir'));
+  await load();
+});
+$('backup').onclick = run(async () => {
+  $('backups').open = false;
+  const a = el('a', '');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(await api('backup'), null, 2)]));
+  a.download = 'firewall404-backup.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+$('restore').onchange = run(async (e) => {
+  $('backups').open = false;
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const data = JSON.parse(await file.text());
+  if (!Array.isArray(data.rules)) throw Error(tr('Backup tidak valid', 'Invalid backup'));
+  await secure(
+    'restore',
+    { rules: data.rules, version: data.version, aliases: data.aliases },
+    tr('Ganti SEMUA rule dengan backup', 'Replace ALL rules from backup') + ` (${data.rules.length})`,
+  );
+  await load();
+});
+$('logs').ontoggle = run(async () => {
+  if ($('logs').open)
+    $('audit').textContent = (await api('audit'))
+      .map((l) => `${l.at} UTC  ${l.username}@${l.ip}  ${l.action}  ${l.detail}`)
+      .join('\n');
+});
+
+// Pengaturan akun, sesi, keamanan, dan jaringan.
+function clearSecrets() {
+  $('qr').removeAttribute('src');
+  $('manual').textContent = '';
+  $('codes').hidden = true;
+  $('codes').textContent = '';
+  $('enroll').hidden = true;
+  $('tfa').reset();
+  $('passwordChange').reset();
+  $('newUser').reset();
+  $('enable').hidden = true;
+  $('codeLabel').hidden = !me.totp;
+}
+
+function showPane(key) {
+  if (['users', 'policy'].includes(key) && !admin()) key = 'account';
+  if (pane !== key) clearSecrets();
+  pane = key;
+  for (const item of $('panes').children) item.hidden = item.id !== pane;
+  for (const b of $('sections').children) b.setAttribute('aria-pressed', String(b.dataset.pane === pane));
+}
+
+function navigate(isSettings, isLinux = false) {
+  linuxOpen = isLinux;
+  $('linuxView').hidden = !isLinux;
+  $('linuxBtn').setAttribute('aria-pressed', String(isLinux));
+  settingsOpen = isSettings;
+  $('rulesView').hidden = isSettings || isLinux;
+  $('settingsView').hidden = !isSettings;
+  $('settingsBtn').setAttribute('aria-pressed', String(isSettings));
+  $('home').setAttribute('aria-pressed', String(!isSettings && !isLinux));
+  clearSecrets();
+}
+$('settingsBtn').onclick = run(async () => {
+  navigate(true);
+  await load();
+});
+$('home').onclick = run(async () => {
+  navigate(false);
+  await load();
+});
+for (const b of $('sections').children)
+  b.onclick = run(async () => {
+    showPane(b.dataset.pane);
+    if (pane === 'sessions' || pane === 'users') await settings();
+  });
+function sessionItem(row) {
+  const item = el('li', ''),
+    desc = el('div', '');
+  const date = (ms) => new Date(ms).toLocaleString(language === 'id' ? 'id-ID' : 'en-GB');
+  desc.append(
+    el(
+      'strong',
+      row.username + ' · ' + row.ip + (row.current ? tr(' · perangkat ini', ' · this device') : ''),
+    ),
+    el('small', row.agent),
+    el('small', date(row.created) + ' → ' + date(row.expires)),
+  );
+  item.append(
+    desc,
+    action(
+      tr('Cabut', 'Revoke'),
+      async () => {
+        const result = await secure(
+          'sessions/revoke',
+          { id: row.id },
+          tr('Cabut sesi', 'Revoke session') + ' · ' + row.username + ' · ' + row.ip,
+        );
+        if (!result.signedOut) await settings();
+      },
+      true,
+    ),
+  );
+  return item;
+}
+
+function userItem(u) {
+  const li = el('li', ''),
+    desc = el('div', '');
+  desc.append(
+    el('strong', u.username),
+    el('small', u.role + ' · 2FA ' + (u.totp_enabled ? tr('aktif', 'on') : tr('mati', 'off'))),
+  );
+  li.append(desc);
+  if (me.user !== u.username) {
+    const update =
+      (action, label, extra = {}) =>
+      async () => {
+        await secure(
+          'users/update',
+          { id: u.id, action, ...extra },
+          label + ' · ' + u.username,
+          action === 'reset',
+        );
+        await settings();
+      };
+    const role = u.role === 'admin' ? 'viewer' : 'admin',
+      label = tr('Jadikan ', 'Make ') + role;
+    const reset = tr('Reset password', 'Reset password'),
+      del = tr('Hapus akun', 'Delete user');
+    li.append(
+      action(label, update('role', label, { role })),
+      action(reset, update('reset', reset)),
+      action(del, update('delete', del), true),
+    );
+  }
+  return li;
+}
+
+async function settings() {
+  const data = await api('settings');
+  $('appVersion').textContent = 'Firewall 404 v' + me.appVersion;
+  $('preferences').elements.lang.value = me.lang;
+  $('preferences').elements.theme.value = me.theme;
+  $('sessionScope').textContent = admin()
+    ? tr('Semua akun', 'All accounts')
+    : tr('Hanya akun saya', 'My account only');
+  $('sessionList').replaceChildren(...data.sessions.map(sessionItem));
+  $('factorState').textContent = me.totp
+    ? tr('2FA aktif', '2FA is enabled')
+    : tr('2FA belum aktif', '2FA is off');
+  $('setup').hidden = !!me.totp;
+  $('enable').hidden = me.totp || $('enroll').hidden;
+  $('codeLabel').hidden = !me.totp && $('enroll').hidden;
+  $('disable').hidden = $('recoveryBlock').hidden = !me.totp;
+  $('remaining').textContent = tr('Kode tersisa', 'Remaining codes') + ' · ' + data.remaining;
+  if (admin()) {
+    $('userList').replaceChildren(...data.users.map(userItem));
+    for (const key of ['minutes', 'attempts', 'retention'])
+      $('policyForm').elements[key].value = data.policy[key];
+    $('backendForm').elements.backend.value = data.policy.backend;
+  }
+  showPane(pane);
+}
+$('refreshSessions').onclick = run(settings);
+$('preferences').onsubmit = run(async (e) => {
+  await api('preferences', fields(e.target));
+  await load();
+  notify(tr('Tampilan disimpan', 'Appearance saved'), true);
+});
+$('passwordChange').onsubmit = run(async (e) => {
+  const { newPassword, repeat } = fields(e.target);
+  if (newPassword !== repeat) throw Error(tr('Password baru tidak sama', 'New passwords do not match'));
+  await secure('password', { newPassword }, tr('Ganti password'));
+});
+$('newUser').onsubmit = run(async (e) => {
+  const data = fields(e.target);
+  await secure('users/create', data, tr('Tambah pengguna') + ' · ' + data.username + ' · ' + data.role);
+  e.target.reset();
+  await settings();
+});
+$('policyForm').onsubmit = run(async (e) => {
+  const data = Object.fromEntries(Object.entries(fields(e.target)).map(([k, v]) => [k, Number(v)]));
+  await secure(
+    'policy',
+    data,
+    tr('Simpan kebijakan') + ' · ' + tr('Retensi audit (hari)') + ' ' + data.retention,
+  );
+  await load();
+  notify(tr('Kebijakan disimpan', 'Policy saved'), true);
+});
+for (const [id, family] of [['ipf', 'ipv4'], ['ipf6', 'ipv6']]) {
+  $(id).onclick = run(async () => {
+    await secure('ipforward', { family, revision: state.revision },
+      tr('Aktifkan forwarding permanen', 'Enable persistent forwarding') + ' · ' + family);
+    await load();
+    $('pending').scrollIntoView({ block: 'start' });
+  });
+}
+$('backendForm').onsubmit = run(async (e) => {
+  const data = fields(e.target);
+  await secure('backend', data, tr('Terapkan backend') + ' · ' + data.backend);
+  await load();
+  $('pending').scrollIntoView({ block: 'start' });
+});
+$('tfa').onsubmit = (e) => e.preventDefault();
+$('setup').onclick = run(async () => {
+  const d = await secure('2fa/setup', {}, tr('Buat QR'));
+  $('enroll').hidden = $('enable').hidden = $('codeLabel').hidden = false;
+  $('qr').src = d.qr;
+  $('manual').textContent = tr('Kunci manual', 'Manual key') + ' · ' + d.secret;
+});
+async function showCodes(data) {
+  clearSecrets();
+  $('codes').hidden = false;
+  $('codes').textContent =
+    tr('Simpan sekarang. Kode hanya muncul sekali.', 'Save these codes now. They appear only once.') +
+    '\n' +
+    data.codes.join('\n');
+  await load();
+}
+$('enable').onclick = run(async () =>
+  showCodes(await secure('2fa/enable', fields($('tfa')), tr('Aktifkan 2FA'))),
+);
+$('regenerate').onclick = run(async () => showCodes(await secure('2fa/recovery', {}, tr('Buat ulang kode'))));
+$('disable').onclick = run(async () => {
+  await secure('2fa/disable', fields($('tfa')), tr('Nonaktifkan 2FA'));
+  clearSecrets();
+  await load();
+});
+$('msg').onclick = () => notify('');
+navigate(false);
+run(async () => {
+  try {
+    await load();
+  } catch (error) {
+    if (error.status !== 401 || csrf) throw error;
+  }
+})();

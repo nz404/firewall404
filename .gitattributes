@@ -1,4 +1,2 @@
-# Pertahankan LF untuk Bash, shebang Node.js, dan konfigurasi Linux.
 * text=auto eol=lf
-src/firewall/natpanel-fw text eol=lf
-deploy/sudoers text eol=lf
+*.png binary
