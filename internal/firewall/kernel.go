@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"firewall404/internal/identity"
+	"firewall404/internal/panel"
 	"firewall404/internal/policy"
 )
 
@@ -52,6 +53,7 @@ func runProgram(binary, input string, args ...string) ([]byte, error) {
 }
 
 type Kernel struct {
+	Panel panel.Config
 	Ports []int
 	Run   func(string, ...string) ([]byte, error)
 }
@@ -81,7 +83,7 @@ func (k *Kernel) Install(s policy.Snapshot, now int64, preview bool) (string, er
 	if err != nil {
 		return "", err
 	}
-	script, err := build(inv, s, k.Ports, now)
+	script, err := build(inv, s, k.Ports, now, k.Panel)
 	if err != nil || script == "" {
 		return "", err
 	}
@@ -96,7 +98,7 @@ func (k *Kernel) Install(s policy.Snapshot, now int64, preview bool) (string, er
 	if err != nil {
 		return "", err
 	}
-	again, err := build(current, s, k.Ports, now)
+	again, err := build(current, s, k.Ports, now, k.Panel)
 	if err != nil {
 		return "", err
 	}

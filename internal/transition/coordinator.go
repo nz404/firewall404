@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"firewall404/internal/firewall"
+	"firewall404/internal/network"
 	"firewall404/internal/policy"
 )
 
@@ -142,12 +143,12 @@ func (c *Coordinator) Sync() (firewall.Reply, error) {
 	return c.reconcile()
 }
 func (c *Coordinator) Apply(base, backend string, rules []policy.Rule, data json.RawMessage) (firewall.Reply, error) {
-	return c.ApplyAction(base, backend, rules, data, nil)
+	return c.ApplyAction(base, backend, rules, data, nil, nil)
 }
 
 // ApplyAction reserves the same durable revision for a standalone kernel
 // operation. The daemon takes its managed snapshot from its own journal.
-func (c *Coordinator) ApplyAction(base, backend string, rules []policy.Rule, data json.RawMessage, action *firewall.Action) (firewall.Reply, error) {
+func (c *Coordinator) ApplyAction(base, backend string, rules []policy.Rule, data json.RawMessage, action *firewall.Action, change *network.Change) (firewall.Reply, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	status, err := c.reconcile()
@@ -184,7 +185,7 @@ func (c *Coordinator) ApplyAction(base, backend string, rules []policy.Rule, dat
 	if _, err = c.db.Exec("INSERT INTO meta(key,value) VALUES(?,?)", intentKey, string(b)); err != nil {
 		return status, err
 	}
-	request := firewall.Request{Op: "apply", Base: base, Config: &d.Config}
+	request := firewall.Request{Op: "apply", Base: base, Config: &d.Config, Network: change}
 	if action != nil {
 		request = firewall.Request{Op: "apply", Base: base, Next: d.Config.Revision, Action: action}
 	}

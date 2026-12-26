@@ -26,8 +26,8 @@ var username = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
 func token(n int) string     { b := make([]byte, n); rand.Read(b); return hex.EncodeToString(b) }
 func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 func hashPassword(p string, cost int) (string, error) {
-	if !utf8.ValidString(p) || utf8.RuneCountInString(p) < 12 || len(p) > 72 || strings.ContainsRune(p, 0) {
-		return "", bad("Password minimal 12 karakter dan maksimal 72 byte")
+	if !utf8.ValidString(p) || utf8.RuneCountInString(p) < 8 || len(p) > 72 || strings.ContainsRune(p, 0) {
+		return "", bad("Password minimal 8 karakter dan maksimal 72 byte")
 	}
 	h, err := bcrypt.GenerateFromPassword([]byte(p), cost)
 	return string(h), err
@@ -56,6 +56,10 @@ func Initialize(db *sql.DB) error {
 	} else if version != storage.Version {
 		return errors.New("versi database berbeda, jalankan migrasi offline")
 	}
+	// Additive for existing v5 databases. Revocation cascades with the session.
+	if _, err = tx.Exec("CREATE TABLE IF NOT EXISTS reauth (sid TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, valid_until INTEGER NOT NULL)"); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -74,7 +78,7 @@ func SetPassword(db *sql.DB, name, p string) error {
 	}
 	defer tx.Rollback()
 	var id int64
-	err = tx.QueryRow("INSERT INTO users(username,pass_hash,role) VALUES(?,?,'admin') ON CONFLICT(username) DO UPDATE SET pass_hash=excluded.pass_hash RETURNING id", name, hash).Scan(&id)
+	err = tx.QueryRow("INSERT INTO users(username,pass_hash,role,lang) VALUES(?,?,'admin','en') ON CONFLICT(username) DO UPDATE SET pass_hash=excluded.pass_hash RETURNING id", name, hash).Scan(&id)
 	if err != nil {
 		return err
 	}
@@ -159,10 +163,26 @@ func (t throttle) clear(tx *sql.Tx) error {
 }
 
 func matches(hash, p string) bool {
-	return len(p) <= 72 && bcrypt.CompareHashAndPassword([]byte(hash), []byte(p)) == nil
+	return utf8.ValidString(p) && utf8.RuneCountInString(p) >= 8 && !strings.ContainsRune(p, 0) && len(p) <= 72 && bcrypt.CompareHashAndPassword([]byte(hash), []byte(p)) == nil
+}
+
+func validUntil(tx *sql.Tx, a actor) (int64, error) {
+	var until int64
+	err := tx.QueryRow("SELECT coalesce((SELECT valid_until FROM reauth WHERE sid=?),0)", a.SID).Scan(&until)
+	return min(a.Expires, until), err
 }
 
 func checkPassword(tx *sql.Tx, a actor, p string, now time.Time) error {
+	if p == "" {
+		until, err := validUntil(tx, a)
+		if err != nil {
+			return err
+		}
+		if until > now.UnixMilli() {
+			return nil
+		}
+		return fault{403, "Password required"}
+	}
 	t, err := limits(tx, a, "reauth", now)
 	if err != nil {
 		return err
@@ -170,7 +190,11 @@ func checkPassword(tx *sql.Tx, a actor, p string, now time.Time) error {
 	if !matches(a.Hash, p) {
 		return t.fail(tx, a, "reauth", fault{403, "Password salah"})
 	}
-	return t.clear(tx)
+	if err = t.clear(tx); err != nil {
+		return err
+	}
+	_, err = tx.Exec("INSERT INTO reauth(sid,valid_until) VALUES(?,?) ON CONFLICT(sid) DO UPDATE SET valid_until=excluded.valid_until WHERE valid_until<=?", a.SID, now.Add(10*time.Minute).UnixMilli(), now.UnixMilli())
+	return err
 }
 
 func stepFor(secret, code string, now time.Time) int64 {

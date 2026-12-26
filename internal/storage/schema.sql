@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   totp_enabled INTEGER NOT NULL DEFAULT 0,
   totp_step INTEGER NOT NULL DEFAULT 0,
   role TEXT NOT NULL DEFAULT 'admin' CHECK(role IN ('admin','viewer')),
-  lang TEXT NOT NULL DEFAULT 'id' CHECK(lang IN ('id','en')),
+  lang TEXT NOT NULL DEFAULT 'en' CHECK(lang IN ('id','en')),
   theme TEXT NOT NULL DEFAULT 'light' CHECK(theme IN ('light','dark')),
   CHECK(totp_enabled IN (0,1) AND (totp_enabled=0 OR length(coalesce(totp_secret,''))>0))
 );

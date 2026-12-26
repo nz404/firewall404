@@ -22,6 +22,7 @@ import (
 	"firewall404/internal/control"
 	"firewall404/internal/firewall"
 	"firewall404/internal/identity"
+	"firewall404/internal/panel"
 	"firewall404/internal/policy"
 )
 
@@ -43,6 +44,7 @@ func directory(path string, gid int, mode os.FileMode) error {
 }
 
 func run() error {
+	setup := flag.Bool("configure", false, "configure panel access")
 	initState := flag.Bool("init", false, "inisialisasi jurnal kosong untuk instalasi baru dan keluar")
 	cutover := flag.Bool("cutover", false, "peralihan satu kali dengan konfirmasi console")
 	flag.Parse()
@@ -53,6 +55,12 @@ func run() error {
 		return errors.New("daemon perlu UID 0")
 	}
 	syscall.Umask(0077)
+	if *setup {
+		if flag.NFlag() != 1 {
+			return errors.New("use -configure alone")
+		}
+		return configure(os.Getenv("FIREWALL404_SETUP_SSH"))
+	}
 	dir := filepath.Dir(identity.State)
 	if err := directory(dir, 0, 0700); err != nil {
 		return err
@@ -102,12 +110,16 @@ func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	kernel := firewall.NewKernel(ports)
+	kernel.Panel, err = panel.Environment()
+	if err != nil {
+		return err
+	}
 	if err = kernel.RecoverHandoff(); err != nil {
 		return err
 	}
 	if *cutover {
 		return kernel.Cutover(identity.State, func(until time.Time) bool {
-			fmt.Fprintln(os.Stderr, "Uji koneksi baru. Ketik KEEP dalam 60 detik untuk menyelesaikan peralihan.")
+			fmt.Fprintln(os.Stderr, "Uji koneksi baru. Ketik KEEP dalam 120 detik untuk menyelesaikan peralihan.")
 			ch := make(chan bool, 1)
 			go func() {
 				line, err := bufio.NewReaderSize(os.Stdin, 64).ReadSlice('\n')

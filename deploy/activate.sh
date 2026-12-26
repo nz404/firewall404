@@ -9,12 +9,14 @@ die() { printf 'Firewall 404: %s\n' "$*" >&2; exit 1; }
 [[ -d /run/systemd/system ]] || die "systemd is required"
 port=
 resume=no
+access=no
 case ${1:-} in
     --ssh-port)
         if [[ $# != 2 || ! $2 =~ ^[1-9][0-9]{0,4}$ ]] || (( $2 > 65535 )); then die "Invalid SSH port"; fi
         port=$2 ;;
+    --access) [[ $# == 1 ]] || exit 2; access=yes ;;
     --resume) [[ $# == 1 ]] || exit 2; resume=yes ;;
-    *) [[ $# == 0 ]] || die "Usage: firewall404-activate [--ssh-port PORT | --resume]" ;;
+    *) [[ $# == 0 ]] || die "Usage: firewall404-activate [--ssh-port PORT | --access | --resume]" ;;
 esac
 db=/var/lib/firewall404/firewall404.db
 journal=/var/lib/firewall404d/rules.json
@@ -29,6 +31,25 @@ for path in "$db" "$journal"; do
     [[ ! -L $path && ( ! -e $path || -s $path && -f $path ) ]] || die "Invalid file: $path"
 done
 
+configure_access() {
+    local ports="22" unit listen value previous
+    if [[ -f /etc/firewall404/access.env && ! -L /etc/firewall404/access.env ]]; then
+        previous=$(sed -n 's/^FIREWALL404_SSH_PORTS=//p' /etc/firewall404/access.env)
+        if [[ -n $previous ]]; then ports+=",$previous"; fi
+    fi
+    if [[ -n $port ]]; then ports+=",$port"; fi
+    if [[ ${SSH_CONNECTION:-} =~ [[:space:]]([1-9][0-9]{0,4})$ ]]; then ports+=",${BASH_REMATCH[1]}"; fi
+    for unit in ssh.socket sshd.socket; do
+        if systemctl is-active --quiet "$unit"; then
+            listen=$(systemctl show "$unit" -p Listen --value)
+            while IFS= read -r value; do
+                if [[ $value =~ :([1-9][0-9]{0,4})$ ]]; then ports+=",${BASH_REMATCH[1]}"; fi
+            done < <(printf '%s\n' "$listen" | tr ' ' '\n')
+        fi
+    done
+    FIREWALL404_SETUP_SSH="$ports" /usr/sbin/firewall404d -configure
+}
+
 if [[ ! -e $db && ! -e $journal ]]; then
     [[ $resume == no ]] || die "No saved installation to resume"
     # Use the migrator as the single source of legacy paths.
@@ -37,18 +58,16 @@ if [[ ! -e $db && ! -e $journal ]]; then
         [[ ! -e $old ]] || die "Previous installation found. Follow deploy.md section 6."
     done < <(printf '%s\n' "$plan" | sed -n 's/^[[:space:]]*"source": "\(\/var\/lib\/[^"]*\)",*$/\1/p')
     [[ -t 0 ]] || die "Run firewall404-activate from a terminal to create the admin"
-    if [[ -n $port ]] && grep -Eq '^[[:space:]]*FIREWALL404_PROTECTED_PORTS=' "$config"; then
-        die "Edit protected ports in $config and run firewall404-activate without --ssh-port"
-    fi
+    [[ $access == no ]] || die "Run firewall404-activate first"
     unset password again
-    IFS= read -rs -p 'Password admin (12 characters minimum, 72 bytes maximum): ' password
+    IFS= read -rs -p 'Password admin (8 characters minimum, 72 bytes maximum): ' password
     printf '\n'
     IFS= read -rs -p 'Confirm password: ' again
     printf '\n'
     [[ $password == "$again" ]] || die "Passwords differ"
     unset again
-    (( ${#password} >= 12 && $(printf '%s' "$password" | wc -c) <= 72 )) || die "Invalid password length"
-    if [[ -n $port ]]; then printf '\nFIREWALL404_PROTECTED_PORTS=%s\n' "$port" >> "$config"; fi
+    (( ${#password} >= 8 && $(printf '%s' "$password" | wc -c) <= 72 )) || die "Invalid password length"
+    configure_access
     /usr/sbin/firewall404d -init
     printf '%s\n' "$password" | runuser -u firewall404 -- /usr/bin/firewall404 passwd admin
     unset password
@@ -59,15 +78,18 @@ else
     if systemctl is-active --quiet firewall404d.service; then
         status=$(runuser -u firewall404 -- /usr/bin/firewall404ctl status)
         [[ $status != *'"pending":'* ]] || die "Resolve pending firewall changes first"
-    elif [[ $resume != yes ]]; then
+    elif [[ $resume != yes && $access != yes ]]; then
         die "Review saved rules and SSH ports, then run firewall404-activate --resume from console"
     fi
+    if [[ $access == yes ]]; then configure_access; fi
 fi
 
 systemctl daemon-reload
 systemctl restart firewall404d.service
 runuser -u firewall404 -- /usr/bin/firewall404ctl status
 systemctl restart firewall404.service
-systemctl is-active --quiet firewall404.service
+# Type=exec can briefly report active even if bind or TLS startup failed.
+sleep 2
+systemctl is-active --quiet firewall404.service || die "Web startup failed. Check journalctl -u firewall404, then rerun firewall404-activate --access."
 systemctl enable firewall404d.service firewall404.service
-echo "Firewall 404 active. See $config and /usr/share/doc/firewall404/deploy.md for HTTPS."
+echo "Firewall 404 active. Run firewall404-activate --access to change panel access."

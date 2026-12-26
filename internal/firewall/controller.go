@@ -7,19 +7,25 @@ import (
 	"sync"
 	"time"
 
+	"firewall404/internal/network"
 	"firewall404/internal/policy"
 )
 
-const Timeout = 60 * time.Second
+const Timeout = 120 * time.Second
 
 type Request struct {
-	Action *Action          `json:"action,omitempty"`
-	Op     string           `json:"op"`
-	Base   string           `json:"base,omitempty"`
-	Next   string           `json:"next,omitempty"`
-	Config *policy.Snapshot `json:"config,omitempty"`
+	Network *network.Change  `json:"network,omitempty"`
+	Action  *Action          `json:"action,omitempty"`
+	Op      string           `json:"op"`
+	Base    string           `json:"base,omitempty"`
+	Next    string           `json:"next,omitempty"`
+	Config  *policy.Snapshot `json:"config,omitempty"`
 }
 type Reply struct {
+	Allow     string            `json:"allow,omitempty"`
+	Public    bool              `json:"public,omitempty"`
+	Proof     string            `json:"proof,omitempty"`
+	View      *network.View     `json:"view,omitempty"`
 	Revision  string            `json:"revision,omitempty"`
 	Pending   string            `json:"pending,omitempty"`
 	Deadline  int64             `json:"deadline,omitempty"`
@@ -90,6 +96,12 @@ func (e *Engine) start() error {
 	if err = r.Snapshot.Validate(); err != nil {
 		return err
 	}
+	e.setAccess(r)
+	if k, ok := e.kernel.(*Kernel); ok {
+		r.Managed.Allow = k.Panel.Allow
+		r.Managed.Generation = k.Panel.Generation
+	}
+	e.current = r
 	if r.Trial != nil {
 		if err = e.change(r.Trial, true); err != nil {
 			return err
@@ -101,6 +113,9 @@ func (e *Engine) start() error {
 		return err
 	}
 	// Install the filter before enabling persistent forwarding.
+	if err = network.Replay(r.Managed.Network); err != nil {
+		return err
+	}
 	if err = e.proc.reapply(r.Managed); err != nil {
 		return err
 	}
@@ -170,6 +185,10 @@ func (e *Engine) Close() error {
 }
 func (e *Engine) status() Reply {
 	r := Reply{Managed: e.current.Managed, Revision: e.current.Revision, Backend: e.current.Backend, Now: e.now().UnixMilli(), Protected: e.ports}
+	if k, ok := e.kernel.(*Kernel); ok {
+		r.Allow = k.Panel.Allow
+		r.Public = !k.Panel.Host.IsLoopback() || k.Panel.Proxy.IsValid()
+	}
 	if p := e.current.Pending; p != nil {
 		r.Pending = p.Revision
 		r.Deadline = e.current.Deadline
@@ -183,6 +202,9 @@ func (e *Engine) Handle(q Request) (Reply, error) {
 	if err := e.tick(); err != nil {
 		return Reply{}, err
 	}
+	if q.Network != nil {
+		return e.planNetwork(q)
+	}
 	if q.Action != nil {
 		if q.Op != "apply" || q.Config != nil || q.Base != e.current.Revision || q.Base == q.Next || !policy.Revision(q.Next) || e.current.Pending != nil {
 			return Reply{}, errors.New("permintaan perubahan tidak valid")
@@ -195,11 +217,21 @@ func (e *Engine) Handle(q Request) (Reply, error) {
 		s.Revision = q.Next
 		return e.begin(s, t)
 	}
-	if q.Op == "status" || q.Op == "counters" || q.Op == "live" {
+	if q.Op == "access" && q.Config == nil && q.Base == "" && q.Next == "" {
+		return Reply{Allow: e.status().Allow}, nil
+	}
+	if q.Op == "status" || q.Op == "inventory" || q.Op == "counters" || q.Op == "live" {
 		if q.Base != "" || q.Next != "" || q.Config != nil {
 			return Reply{}, errors.New("argumen baca tidak valid")
 		}
 		res := e.status()
+		if q.Op == "inventory" {
+			v, err := network.Read()
+			if err != nil {
+				return Reply{}, err
+			}
+			res.View = &v
+		}
 		if q.Op == "live" {
 			k, ok := e.kernel.(*Kernel)
 			if !ok {
@@ -271,6 +303,12 @@ func (e *Engine) Handle(q Request) (Reply, error) {
 			if t := e.current.Trial; t != nil {
 				if err := e.verify(t); err != nil {
 					return Reply{}, errors.Join(err, e.rollback())
+				}
+				if n := t.Network; n != nil {
+					stable.Managed.Network = n.Plan.Saved
+					if n.Allow != "" {
+						stable.Managed.Allow = n.Allow
+					}
 				}
 				if t.Forward != nil {
 					if t.Forward.Family == "ipv4" {

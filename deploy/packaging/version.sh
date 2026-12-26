@@ -10,7 +10,7 @@ if [ -n "$tag" ]; then
         echo "Release tag does not match HEAD" >&2
         exit 1
     fi
-elif git rev-parse --verify HEAD >/dev/null 2>&1; then
+elif git rev-parse --verify HEAD >/dev/null 2>&1 && git diff --quiet HEAD -- internal/identity/VERSION; then
     tag=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null || :)
 fi
 if [ -z "$tag" ]; then

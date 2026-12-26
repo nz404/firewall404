@@ -5,13 +5,13 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"os/signal"
 	"os/user"
@@ -25,7 +25,7 @@ import (
 	"firewall404/internal/control"
 	"firewall404/internal/firewall"
 	"firewall404/internal/identity"
-	"firewall404/internal/policy"
+	"firewall404/internal/panel"
 	"firewall404/internal/storage"
 	"firewall404/internal/web"
 )
@@ -82,37 +82,16 @@ func run() error {
 	if len(os.Args) != 1 {
 		return errors.New("gunakan firewall404 atau firewall404 passwd USER")
 	}
-	host := os.Getenv("FIREWALL404_HOST")
-	if host == "" {
-		host = "127.0.0.1"
+	cfg, err := panel.Environment()
+	if err != nil {
+		return err
 	}
-	addr, err := netip.ParseAddr(host)
-	if err != nil || addr.Zone() != "" {
-		return errors.New("alamat bind tidak valid")
+	host, port := cfg.Host.String(), strconv.Itoa(cfg.Port)
+	cert, key := os.Getenv("FIREWALL404_TLS_CERT"), os.Getenv("FIREWALL404_TLS_KEY")
+	if (cert == "") != (key == "") || cert == "" && !cfg.Host.IsLoopback() {
+		return errors.New("HTTPS required for a network bind. Run firewall404-activate --access")
 	}
-	port := os.Getenv("FIREWALL404_PORT")
-	if port == "" {
-		port = "8080"
-	}
-	if !policy.Port(port) {
-		return errors.New("port tidak valid")
-	}
-	opts := web.Options{Secure: true}
-	switch os.Getenv("FIREWALL404_COOKIE_SECURE") {
-	case "", "1":
-	case "0":
-		if !addr.IsLoopback() {
-			log.Print("PERINGATAN: HTTP LAN tidak mengenkripsi password, kode 2FA atau cookie")
-		}
-		opts.Secure = false
-	default:
-		return errors.New("FIREWALL404_COOKIE_SECURE wajib 0 atau 1")
-	}
-	if v := os.Getenv("FIREWALL404_TRUSTED_PROXY"); v != "" {
-		if opts.Proxy, err = netip.ParseAddr(v); err != nil || opts.Proxy.Zone() != "" {
-			return errors.New("alamat proxy tidak valid")
-		}
-	}
+	opts := web.Options{Proxy: cfg.Proxy, Secure: cert != "" || cfg.Proxy.IsValid() || os.Getenv("FIREWALL404_COOKIE_SECURE") != "0"}
 	client := control.Client{}
 	st, err := client.Call(firewall.Request{Op: "status"})
 	if err != nil {
@@ -133,7 +112,14 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)
-	go func() { done <- server.ListenAndServe() }()
+	go func() {
+		if cert != "" {
+			server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+			done <- server.ListenAndServeTLS(cert, key)
+		} else {
+			done <- server.ListenAndServe()
+		}
+	}()
 	log.Printf("Firewall 404 web %s", server.Addr)
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()

@@ -91,6 +91,10 @@ contents:
     dst: /usr/share/doc/firewall404/daemon.md
     file_info:
       mode: 0644
+  - src: docs/vm.md
+    dst: /usr/share/doc/firewall404/vm.md
+    file_info:
+      mode: 0644
   - src: docs/web.md
     dst: /usr/share/doc/firewall404/web.md
     file_info:

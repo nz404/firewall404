@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -176,6 +176,10 @@
               <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 5h18v6H3zM3 15h18v5H3zM6 8h1M6 17.5h1" /></svg>
               Rule Linux
             </button>
+            <button id="netBtn">
+              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4" /></svg>
+              Jaringan
+            </button>
             <button id="settingsBtn">
               <svg aria-hidden="true" class="icon" viewBox="0 0 24 24">
                 <path
@@ -196,6 +200,7 @@
         </div>
       </header>
       <div class="wrap workspace">
+        <p class="status" id="publicWarning" role="alert" hidden>Allowlist terbuka. Batasi akses panel dan aktifkan 2FA.</p>
         <aside id="pending" role="alert" hidden>
           <div>
             <strong id="countdown"></strong>
@@ -510,6 +515,32 @@
             <pre id="audit"></pre>
           </details>
         </section>
+        <section id="netView" hidden>
+          <div class="pageHead">
+            <h2>Jaringan</h2>
+            <button id="netRefresh">Muat ulang</button>
+          </div>
+          <nav id="netTabs">
+            <button data-view="Links">Interface</button>
+            <button data-view="Addresses">Address</button>
+            <button data-view="Routes">Route</button>
+          </nav>
+          <section class="panel netPanel">
+            <small id="managers"></small>
+            <label data-admin><input type="checkbox" id="override" />Kelola objek eksternal untuk perubahan ini</label>
+            <p class="status" id="overrideWarning" hidden>Pengelola lain dapat membatalkan perubahan ini. Koneksi SSH dan panel bisa terputus. Siapkan akses console.</p>
+            <div class="actions" id="netAdd"></div>
+            <form id="netForm" hidden>
+              <h3 id="netTitle"></h3>
+              <div class="linuxInputs" id="netFields"></div>
+              <div class="actions">
+                <button type="button" id="netClose">Batal</button>
+                <button class="primary">Tinjau perubahan</button>
+              </div>
+            </form>
+            <ul id="netList"></ul>
+          </section>
+        </section>
         <section id="linuxView" hidden>
           <div class="pageHead">
             <h2>Rule Linux</h2>
@@ -530,7 +561,7 @@
               <label>IP tujuan<input name="addr" required maxlength="45" /></label>
               <label>Port tujuan<input name="targetPort" required type="number" min="1" max="65535" /></label>
             </div>
-            <p>Uji koneksi baru sebelum memilih Pertahankan. Tanpa konfirmasi dalam 60 detik, watchdog akan mengembalikan rule semula.</p>
+            <p>Uji koneksi baru sebelum memilih Pertahankan. Tanpa konfirmasi dalam 120 detik, watchdog akan mengembalikan rule semula.</p>
             <div class="actions">
               <button type="button" id="linuxClose">Batal</button>
               <button class="primary">Tinjau perubahan</button>
@@ -603,11 +634,11 @@
                   <button class="primary">Simpan tampilan</button>
                 </form>
                 <h3>Ganti password</h3>
-                <p>Gunakan minimal 12 karakter dan maksimal 72 byte. Semua sesi akun ini akan berakhir.</p>
+                <p>Gunakan minimal 8 karakter dan maksimal 72 byte. Semua sesi akun ini akan berakhir.</p>
                 <form id="passwordChange">
                   <label>
                     Password baru
-                    <input type="password" name="newPassword" minlength="12" required autocomplete="new-password" />
+                    <input type="password" name="newPassword" minlength="8" required autocomplete="new-password" />
                   </label>
                   <label>
                     Ulangi password baru
@@ -665,7 +696,7 @@
                   </label>
                   <label>
                     Password awal
-                    <input type="password" name="newPassword" minlength="12" required autocomplete="new-password" />
+                    <input type="password" name="newPassword" minlength="8" required autocomplete="new-password" />
                   </label>
                   <button class="primary">Tambah pengguna</button>
                 </form>
@@ -698,6 +729,12 @@
                     <button type="button" id="ipf6" hidden>Aktifkan IPv6</button>
                   </div>
                   <p>Setelah dikonfirmasi, daemon akan mengaktifkan kembali forwarding saat dimulai. Periksa akses dari koneksi baru sebelum konfirmasi.</p>
+                  <h3>Akses panel</h3>
+                  <form id="allowForm">
+                    <label>Allowlist (IP / CIDR)<input name="allow" required maxlength="6144" /></label>
+                    <p id="clientIP"></p>
+                    <button>Tinjau perubahan</button>
+                  </form>
                   <h3>Backend firewall</h3>
                   <form id="backendForm">
                     <label>
@@ -718,6 +755,15 @@
         </section>
       </div>
     </main>
+    <dialog id="netReview">
+      <h2>Tinjau perubahan</h2>
+      <p>Uji koneksi baru. Tanpa konfirmasi dalam 120 detik, perubahan dibatalkan.</p>
+      <pre id="netPreview"></pre>
+      <form method="dialog" class="actions">
+        <button value="cancel">Batal</button>
+        <button class="primary" value="apply">Terapkan</button>
+      </form>
+    </dialog>
     <dialog id="auth" aria-labelledby="actionTitle">
       <form id="authForm">
         <span class="tile">
@@ -728,7 +774,7 @@
         <h2 id="actionTitle"></h2>
         <label id="resetLabel" hidden>
           Password baru pengguna
-          <input type="password" name="newPassword" autocomplete="new-password" minlength="12" />
+          <input type="password" name="newPassword" autocomplete="new-password" minlength="8" />
         </label>
         <label>
           Password Anda
@@ -744,5 +790,6 @@
     <script src="/language.js"></script>
     <script src="/app.js"></script>
     <script src="/linux.js"></script>
+    <script src="/network.js"></script>
   </body>
 </html>

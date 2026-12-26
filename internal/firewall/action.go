@@ -3,6 +3,7 @@ package firewall
 import (
 	"errors"
 
+	"firewall404/internal/network"
 	"firewall404/internal/policy"
 )
 
@@ -13,6 +14,7 @@ type Action struct {
 	Forward string `json:"forward,omitempty"`
 }
 type trial struct {
+	Network *networkTrial `json:"network,omitempty"`
 	Boot    string
 	Rule    *replacement `json:"rule,omitempty"`
 	Forward *forwarding  `json:"forward,omitempty"`
@@ -40,7 +42,7 @@ func (e *Engine) prepare(a Action) (*trial, error) {
 }
 
 func (e *Engine) change(t *trial, undo bool) error {
-	if (t.Rule != nil) == (t.Forward != nil) {
+	if t.Network == nil && (t.Rule != nil) == (t.Forward != nil) {
 		return errors.New("jurnal perubahan tidak valid")
 	}
 	boot, err := e.proc.boot()
@@ -53,6 +55,9 @@ func (e *Engine) change(t *trial, undo bool) error {
 			return nil
 		}
 		return stale
+	}
+	if t.Network != nil {
+		return e.changeNetwork(t.Network, undo)
 	}
 	if t.Rule != nil {
 		k, ok := e.kernel.(*Kernel)
@@ -68,6 +73,9 @@ func (e *Engine) change(t *trial, undo bool) error {
 }
 
 func (e *Engine) verify(t *trial) error {
+	if t.Network != nil {
+		return network.Verify(t.Network.Plan.Apply)
+	}
 	if t.Rule != nil {
 		k, ok := e.kernel.(*Kernel)
 		if !ok {

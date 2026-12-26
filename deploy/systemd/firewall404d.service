@@ -1,6 +1,7 @@
 [Unit]
 Description=Firewall 404 firewall and NAT daemon
-After=local-fs.target systemd-sysctl.service nftables.service netfilter-persistent.service ufw.service firewalld.service docker.service ssh.service sshd.service
+Wants=network-online.target
+After=network-online.target local-fs.target systemd-sysctl.service nftables.service netfilter-persistent.service ufw.service firewalld.service docker.service ssh.service sshd.service
 Before=firewall404.service
 StartLimitIntervalSec=120
 StartLimitBurst=8
@@ -11,6 +12,7 @@ NotifyAccess=main
 User=root
 Group=root
 EnvironmentFile=/etc/firewall404/firewall404.env
+EnvironmentFile=-/etc/firewall404/access.env
 ExecStart=/usr/sbin/firewall404d
 Restart=on-failure
 RestartSec=2s

@@ -10,6 +10,7 @@ import (
 
 	"firewall404/internal/identity"
 	"firewall404/internal/migration/legacy"
+	"firewall404/internal/panel"
 	"firewall404/internal/policy"
 )
 
@@ -292,16 +293,28 @@ func (inv inventory) resolve(mode string) string {
 	return "nft"
 }
 
-func build(inv inventory, s policy.Snapshot, ports []int, now int64) (string, error) {
+func build(inv inventory, s policy.Snapshot, ports []int, now int64, access ...panel.Config) (string, error) {
 	if err := s.Validate(); err != nil {
 		return "", err
 	}
-	if !slices.Contains(ports, 22) || !slices.Contains(ports, 8080) || len(ports) > 128 {
+	if !slices.Contains(ports, 22) || len(ports) > 128 {
 		return "", errors.New("port manajemen tidak lengkap")
 	}
 	for _, p := range ports {
 		if p <= 0 || p > 65535 {
 			return "", errors.New("port manajemen tidak valid")
+		}
+	}
+	var cfg panel.Config
+	if len(access) > 0 {
+		cfg = access[0]
+	}
+	if cfg.Port != 0 {
+		if !slices.Contains(ports, cfg.Port) || cfg.Port == 22 {
+			return "", errors.New("panel port is not protected")
+		}
+		if _, err := panel.Parse(cfg.Allow); err != nil {
+			return "", err
 		}
 	}
 	var b strings.Builder
@@ -319,7 +332,7 @@ func build(inv inventory, s policy.Snapshot, ports []int, now int64) (string, er
 			return "", err
 		}
 		b.WriteString(drop)
-		c := compile(s, f, ports, now)
+		c := compile(s, f, ports, now, cfg)
 		if c.empty() {
 			continue
 		}

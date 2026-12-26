@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"firewall404/internal/network"
 )
 
 // Keep paths out of the RPC and the journal. Reconstruct each one from a
@@ -157,8 +159,11 @@ func (p procFS) restore(s *forwarding) error {
 }
 
 type preferences struct {
-	IPv4 bool `json:"ipv4,omitempty"`
-	IPv6 bool `json:"ipv6,omitempty"`
+	Network    []network.Entry `json:"network,omitempty"`
+	Allow      string          `json:"allow,omitempty"`
+	Generation string          `json:"generation,omitempty"`
+	IPv4       bool            `json:"ipv4,omitempty"`
+	IPv6       bool            `json:"ipv6,omitempty"`
 }
 
 func (p procFS) reapply(saved preferences) error {

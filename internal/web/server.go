@@ -21,6 +21,7 @@ import (
 
 	"firewall404/internal/firewall"
 	"firewall404/internal/identity"
+	"firewall404/internal/panel"
 	"firewall404/internal/transition"
 	"firewall404/internal/webui"
 )
@@ -101,10 +102,15 @@ func (s *Server) ip(r *http.Request) string {
 	if err != nil {
 		return "unknown"
 	}
-	if s.opts.Proxy.IsValid() && a.Unmap() == s.opts.Proxy.Unmap() {
+	if s.opts.Proxy.IsValid() {
+		if a.Unmap() != s.opts.Proxy.Unmap() {
+			return "unknown"
+		}
 		chain := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
 		if peer, e := netip.ParseAddr(strings.TrimSpace(chain[strings.LastIndex(chain, ",")+1:])); e == nil && peer.Zone() == "" {
 			a = peer
+		} else {
+			return "unknown"
 		}
 	}
 	return a.Unmap().String()
@@ -116,13 +122,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	// Check every request, including existing keep-alive connections and assets.
+	{
+		st, err := s.fw.Call(firewall.Request{Op: "access"})
+		if err != nil || !panel.Allows(st.Allow, s.ip(r)) {
+			h.Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(object{"error": "Access denied"})
+			return
+		}
+	}
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		name := strings.TrimPrefix(r.URL.Path, "/")
 		if name == "" {
 			name = "index.html"
 		}
 		switch name {
-		case "index.html", "app.js", "language.js", "linux.js", "app.css":
+		case "index.html", "app.js", "language.js", "linux.js", "network.js", "app.css":
 			if r.Method != "GET" && r.Method != "HEAD" {
 				http.Error(w, "Method", 405)
 				return
@@ -174,7 +190,7 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 	switch r.Method {
 	case "GET":
 		switch op {
-		case "me", "state", "settings", "audit", "backup", "live":
+		case "me", "state", "settings", "audit", "backup", "live", "inventory":
 		default:
 			return nil, fault{404, "Tidak ditemukan"}
 		}
@@ -187,7 +203,7 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 			return nil, fault{415, "Gunakan JSON"}
 		}
 		limit := int64(16384)
-		if op == "restore" {
+		if op == "restore" || op == "restore/preview" {
 			limit = 8 << 20
 		}
 		raw, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
@@ -219,8 +235,21 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 	}
 	if r.Method == "GET" {
 		switch op {
+		case "inventory":
+			if err = tx.Commit(); err != nil {
+				return nil, err
+			}
+			reply, e := s.fw.Call(firewall.Request{Op: "inventory"})
+			if e != nil || reply.View == nil {
+				return nil, unavailable(e)
+			}
+			return reply.View, nil
 		case "me":
-			return object{"appVersion": identity.Version(), "user": a.Name, "role": a.Role, "lang": a.Lang, "theme": a.Theme, "csrf": a.CSRF, "totp": a.TOTP, "expires": a.Expires, "remainingMs": a.Expires - now.UnixMilli()}, nil
+			until, e := validUntil(tx, a)
+			if e != nil {
+				return nil, e
+			}
+			return object{"verified": until > now.UnixMilli(), "appVersion": identity.Version(), "user": a.Name, "role": a.Role, "lang": a.Lang, "theme": a.Theme, "csrf": a.CSRF, "totp": a.TOTP, "expires": a.Expires, "remainingMs": a.Expires - now.UnixMilli()}, nil
 		case "settings":
 			return settings(tx, a, now)
 		case "audit":
@@ -262,7 +291,7 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 		if !a.admin() {
 			return nil, denied
 		}
-	case "live", "ipforward", "rules", "preview", "aliases", "delete", "move", "confirm", "cancel", "backend", "restore", "rollback":
+	case "network/preview", "network/apply", "restore/preview", "live", "ipforward", "rules", "preview", "aliases", "delete", "move", "confirm", "cancel", "backend", "restore", "rollback":
 		if !a.admin() {
 			return nil, denied
 		}
@@ -270,7 +299,7 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 		if err = decode(raw, &q); err != nil {
 			return nil, err
 		}
-		if op != "preview" {
+		if op != "preview" && op != "network/preview" && op != "restore/preview" {
 			if err = checkPassword(tx, a, q.Password, now); err != nil {
 				return nil, err
 			}
