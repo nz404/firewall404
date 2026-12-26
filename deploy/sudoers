@@ -1,1 +1,0 @@
-natpanel ALL=(root) NOPASSWD: /usr/local/sbin/natpanel-fw preview, /usr/local/sbin/natpanel-fw apply, /usr/local/sbin/natpanel-fw status, /usr/local/sbin/natpanel-fw live, /usr/local/sbin/natpanel-fw sync
