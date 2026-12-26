@@ -1,0 +1,172 @@
+'use strict';
+
+let inventory, category = 'Links';
+const netForm = $('netForm');
+const editable = (link) => admin() && !state.pending && link && link.Name !== 'lo' &&
+  (link.Owner === 'Firewall 404' || $('override').checked);
+
+async function reviewNetwork(change, backup) {
+  const revision = state.revision;
+  const body = { network: change, revision };
+  if (backup) Object.assign(body, { rules: backup.rules, aliases: backup.aliases, version: 4 });
+  const preview = await api(backup ? 'restore/preview' : 'network/preview', body);
+  const dialog = $('netReview');
+  $('netPreview').textContent = preview.script;
+  dialog.returnValue = '';
+  const decision = new Promise(resolve => {
+    dialog.onclose = () => resolve(dialog.returnValue === 'apply');
+  });
+  dialog.showModal();
+  if (!await decision) return;
+  if (revision !== state.revision) throw Error(tr('Revisi berubah atau menunggu konfirmasi. Muat ulang.'));
+  change.proof = preview.proof;
+  const title = backup ? tr('Pulihkan rule dan jaringan', 'Restore rules and network') : tr('Terapkan perubahan jaringan', 'Apply network changes');
+  await secure(backup ? 'restore' : 'network/apply', body, title);
+  await load();
+  $('pending').scrollIntoView({ block: 'start' });
+}
+
+$('allowForm').onsubmit = run(async e => {
+  const allow = fields(e.target).allow.trim();
+  if (!allow) throw Error(tr('Masukkan IP atau CIDR', 'Enter an IP or CIDR'));
+  await reviewNetwork({ allow });
+});
+
+function networkSteps(...steps) {
+  return reviewNetwork({ steps, override: $('override').checked });
+}
+
+function editNetwork(kind, old = {}) {
+  const box = $('netFields');
+  box.replaceChildren();
+  $('netTitle').textContent = (old.name ? 'Edit' : tr('Tambah', 'Add')) + ' · ' + kind.toUpperCase();
+  function field(key, title, placeholder, min, max) {
+    const label = el('label', title);
+    const input = document.createElement('input');
+    input.name = key;
+    input.required = key !== 'gateway';
+    input.placeholder = placeholder || '';
+    input.value = old[key] ?? (key === 'metric' ? 100 : '');
+    if (min !== undefined) Object.assign(input, { type: 'number', min, max });
+    else input.maxLength = key === 'name' ? 15 : 50;
+    label.append(input);
+    box.append(label);
+  }
+  function device(key, title) {
+    const label = el('label', title);
+    const menu = document.createElement('select');
+    menu.name = key;
+    menu.required = true;
+    for (const l of inventory.Links.filter(editable)) menu.add(new Option(l.Name, l.Name));
+    if (old.name) menu.value = old.name;
+    label.append(menu);
+    box.append(label);
+  }
+  if (kind === 'bridge' || kind === 'vlan') {
+    field('name', tr('Nama'), kind === 'bridge' ? 'br-lab' : 'vlan20');
+    if (kind === 'vlan') {
+      device('parent', tr('Induk', 'Parent'));
+      field('vlan', 'VLAN ID', '20', 1, 4094);
+    }
+  } else if (kind === 'mtu') {
+    field('mtu', old.name + ' · MTU', '1500', 1280, 65535);
+  } else {
+    device('name', 'Interface');
+    field('cidr', kind === 'route' ? tr('Tujuan', 'Destination') + ' CIDR' : 'IP / CIDR',
+      kind === 'route' ? '0.0.0.0/0 · ::/0' : '192.0.2.1/24');
+    if (kind === 'route') {
+      field('gateway', 'Gateway', '192.0.2.254');
+      field('metric', 'Metric', '100', 0, 2147483647);
+    }
+  }
+  netForm.hidden = false;
+  box.querySelector('input,select').focus();
+  netForm.onsubmit = run(async () => {
+    const next = { kind, ...fields(netForm) };
+    if (kind === 'mtu') next.name = old.name;
+    for (const k of ['metric', 'mtu', 'vlan']) if (k in next) next[k] = Number(next[k]);
+    if (kind === 'route' && next.cidr.includes(':') && !next.metric) throw Error(tr('Metric IPv6 minimal 1', 'IPv6 metric must be at least 1'));
+    if (old.boot) next.boot = true;
+    if (kind === 'route' && old.name) return networkSteps({ ...old, remove: true }, next);
+    await networkSteps(next);
+  });
+}
+
+function drawNetwork() {
+  netForm.hidden = true;
+  $('overrideWarning').hidden = !$('override').checked;
+  for (const b of $('netTabs').children) b.setAttribute('aria-pressed', String(category === b.dataset.view));
+  const add = $('netAdd');
+  add.replaceChildren();
+  const canSelect = inventory.Links.some(editable);
+  if (admin() && !state.pending) {
+    const kinds = category === 'Links' ? ['bridge', 'vlan'] : [category === 'Routes' ? 'route' : 'address'];
+    for (const kind of kinds) {
+      const b = action('+ ' + kind.toUpperCase(), () => editNetwork(kind));
+      b.disabled = kind !== 'bridge' && !canSelect;
+      add.append(b);
+    }
+  }
+  const list = $('netList');
+  list.replaceChildren();
+  for (const row of inventory[category]) {
+    const li = el('li', ''), info = el('div', ''), buttons = el('div', '');
+    buttons.className = 'actions';
+    const s = row.Step;
+    const link = s ? inventory.Links.find(l => l.Name === s.name) : row;
+    if (!s) {
+      const label = el('strong', link.Name + ' · ' + link.Type + (link.VLAN ? ' ' + link.VLAN + ' / ' + link.Parent : ''));
+      const badge = el('span', (link.Up ? 'UP' : 'DOWN') + ' · ' + link.Status);
+      badge.className = 'badge ' + (link.Up ? 'active' : 'off');
+      const head = el('div', '');
+      head.className = 'ruleTitle';
+      head.append(label, badge);
+      info.append(head, el('code', (link.MAC || '—') + ' · MTU ' + link.MTU),
+        el('small', 'RX ' + link.RX.toLocaleString() + ' B / ' + link.RXPackets.toLocaleString() +
+          ' pkt · TX ' + link.TX.toLocaleString() + ' B / ' + link.TXPackets.toLocaleString() + ' pkt'));
+      if (editable(link)) {
+        const name = link.Name;
+        buttons.append(action(link.Up ? 'Down' : 'Up', () => networkSteps({ kind: 'link', name, up: !link.Up })),
+          action('MTU', () => editNetwork('mtu', { name, mtu: link.MTU })));
+        if (link.Owner === 'Firewall 404') buttons.append(action(tr('Hapus', 'Delete'), () =>
+          networkSteps({ kind: link.Type, name, parent: link.Parent, vlan: link.VLAN, remove: true }), true));
+      }
+    } else {
+      const route = s.kind === 'route';
+      info.append(el('strong', s.cidr + (s.cidr.endsWith('/0') ? ' · default' : '')),
+        el('code', (s.name || '—') + ' · ' + row.Origin));
+      if (route) info.append(el('small', 'Gateway ' + (s.gateway || '—') + ' · Metric ' + (s.metric || 0) + ' · Table ' + row.Table));
+      if (editable(link) && !row.Locked) {
+        if (route) buttons.append(action('Edit', () => editNetwork('route', s)));
+        buttons.append(action(tr('Hapus', 'Delete'), () => networkSteps({ ...s, remove: true }), true));
+      }
+    }
+    info.append(el('small', link?.Owner || 'kernel'));
+    if (!buttons.children.length) buttons.append(el('small', tr('Hanya baca', 'Read only')));
+    li.append(info, buttons);
+    list.append(li);
+  }
+  if (!list.children.length) list.append(el('li', tr('Tidak ada data', 'No entries')));
+}
+
+async function refreshNetwork() {
+  $('override').checked = false;
+  $('netList').replaceChildren();
+  $('netAdd').replaceChildren();
+  netForm.hidden = true;
+  inventory = await api('inventory');
+  $('managers').textContent = tr('Pengelola terdeteksi', 'Detected managers') + ' · ' + (inventory.Managers || []).join(', ');
+  drawNetwork();
+}
+
+$('netBtn').onclick = run(async () => {
+  navigate(false, false, true);
+  await load();
+});
+$('netRefresh').onclick = run(load);
+$('netClose').onclick = () => { netForm.hidden = true; };
+$('override').onchange = () => { if (inventory) drawNetwork(); };
+for (const tab of $('netTabs').children) tab.onclick = () => {
+  category = tab.dataset.view;
+  if (inventory) drawNetwork();
+};

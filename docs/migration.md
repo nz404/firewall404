@@ -1,92 +1,45 @@
-# Uji migrasi Firewall 404 di VM Linux
+# Offline legacy migration
 
-## Batas tahap 1
+Use these steps only for a pre-Go installation with a source schema through version 4. For Go 2.0.1 follow [upgrade and recovery](deploy.md#upgrade-and-recovery). Test migration on a disposable clone before cutover.
 
-Gunakan VM percobaan atau salinan disk yang terisolasi. Mode impor offline mengimpor data ke direktori baru. Tidak ada perintah sistem, perubahan firewall aktif, instalasi akun, penerapan sysctl, atau penghentian layanan. Uji daemon Go dijelaskan dalam [panduan tahap 2](daemon.md). Lanjutkan ke [uji web tahap 3](web.md) pada VM setelah verifikasi hasil.
+## Inspect and snapshot
 
-`-plan` menampilkan nama sumber dan tujuan, termasuk kedua generasi nama unit, dua keluarga tabel nftables, chain lama serta kedua slot chain bergantian. Ini daftar kandidat statis. Kepemilikan wajib diverifikasi saat peralihan. Instalasi awal dapat memiliki chain tanpa penanda. Jangan menghapus tabel atau chain berdasarkan nama saja.
+Run `firewall404-migrate -plan` to see legacy paths. On Linux use `sudo firewall404-migrate -retire-check` to inspect recognized units. Finish pending changes. Take a full snapshot, then stop legacy writers before capturing the final state. If verified legacy units must be retired, `sudo firewall404-migrate -retire` stops and archives recognized files. Review the inspection first. Do not run retirement on a source you intend to keep active.
 
-## 1. Siapkan binary
+Create a private offline copy under `/mnt/snapshot` preserving the original relative paths, ownership and SQLite sidecars. Include the database, matching daemon journal and any legacy environment and sysctl files. Do not substitute symlinks. Preserve the source for rollback.
 
-Ekstrak arsip sumber, masuk ke direktori proyek dan jalankan sebagai pengguna biasa.
+## Verify and publish
 
-```bash
-set -eu
-umask 077
-go version
-go mod download
-go mod verify
-go test -count=1 -v ./...
-go vet ./...
-mkdir -p bin
-CGO_ENABLED=0 go build -trimpath -o bin/firewall404-migrate ./cmd/firewall404-migrate
-bin/firewall404-migrate -plan
-```
-
-Untuk VM x86-64, alternatifnya gunakan binary Linux yang disertakan terpisah. Periksa SHA-256 terlebih dahulu lalu salin ke `bin/firewall404-migrate` dengan mode 0755. Binary migrasi dapat digunakan tanpa runtime Go. Gunakan arsip sumber lengkap bila ingin menjalankan unit test.
-
-## 2. Siapkan snapshot
-
-1. Di panel lama, selesaikan atau batalkan semua perubahan yang masih menunggu. Hindari jadwal perubahan selama pengambilan salinan.
-2. Gunakan snapshot VM yang sudah dimatikan secara bersih atau salinan konsisten dari filesystem lama. Simpan cadangan asli terpisah. Gunakan salinan kerja offline dengan akses terbatas. Arahkan `-source` ke direktori teratas salinan yang berisi `var/lib` dan `etc`. Jangan gunakan root server aktif.
-3. Pertahankan path relatif sesuai hasil `-plan`. Jika database dinyatakan oleh opsi DB di file env lama, salin juga path itu relatif terhadap root snapshot. Sertakan file WAL dan SHM yang ada bersama database. [Dokumentasi SQLite tentang WAL](https://sqlite.org/wal.html#the_wal_file) menjelaskan mengapa WAL perlu ikut disalin.
-4. Berkas konfigurasi env dan sysctl bersifat opsional. Jika env tidak ada, nilai awal adalah loopback, port 8080 dan cookie Secure. Jika env ada, migrator mempertahankan host, port, proxy terpercaya, port terlindungi dan kebijakan cookie yang dikenali. Tinjau kembali penggunaan cookie tanpa HTTPS sebelum produksi. Nilai yang tidak didukung menghentikan impor agar tidak diam-diam hilang.
-
-Untuk data uji tanpa instalasi lama, unit test membuat sendiri database sementara. Jangan mengunggah snapshot ke Git atau menempelkan rahasia 2FA ke laporan.
-
-## 3. Periksa dan impor
-
-Contoh ini mengasumsikan salinan kerja tersedia di `/mnt/snapshot`. Direktori tujuan harus baru dan berada di luar snapshot. Jalankan dengan akun yang dapat membaca seluruh salinan dan menulis hasil ke lokasi pribadi.
+Run in a private root shell on the destination after installing the package, before activating either unit.
 
 ```bash
 set -eu
 umask 077
-snapshot=/mnt/snapshot
-work=$(mktemp -d)
+work=$(mktemp -d /root/firewall404-import.XXXXXXXX)
 out="$work/result"
-bin/firewall404-migrate -source "$snapshot" -check
-bin/firewall404-migrate -source "$snapshot" -out "$out"
-printf 'Hasil tersimpan di %s\n' "$out"
+firewall404-migrate -source /mnt/snapshot -check
+firewall404-migrate -source /mnt/snapshot -out "$out"
 ```
 
-Mode `-check` menjalankan impor di direktori sementara yang dihapus setelah pemeriksaan. Laporan menampilkan jumlah rule, akun, 2FA, recovery code, alias, audit dan revisi tanpa mengeluarkan kredensial. Hanya mode `-out` yang menerbitkan hasil.
-
-| Hasil | Isi |
-|---|---|
-| `web/firewall404.db` | SQLite v5, rule aktif dan nonaktif, alias, prioritas, jadwal, akun, pengaturan, audit dan riwayat undo |
-| `daemon/rules.json` | Rule enabled dalam urutan prioritas, grup dan ID, dengan alias terurai dan revisi yang sama dengan SQLite. Waktu mulai dan kedaluwarsa tetap disertakan |
-| `config/firewall404.env` | Opsi jaringan panel yang dikenali dengan awalan `FIREWALL404_` |
-| `config/99-firewall404.conf` | Hanya jika konfigurasi forwarding lama dikenali. Nilai penerimaan RA dipertahankan |
-
-Database sumber dibuka untuk baca saja. Skema awal IPv4 dan skema hingga v4 diimpor ke tabel baru. Rule DNAT lama tanpa alamat tujuan tetapi memiliki port lokal menjadi redirect. Pengguna yang sudah ada sebelum dukungan role memperoleh role admin seperti pada aplikasi asal. Hash bcrypt, secret Base32, status 2FA, langkah anti-replay dan hash recovery code dipertahankan. Sesi dan proses aktivasi 2FA yang belum selesai tidak diteruskan. Binding TOTP yang sudah aktif tetap menggunakan secret lama.
-
-Migrator memeriksa integritas, foreign key, jumlah dan urutan rule, revisi serta isi jurnal. Jika tidak ada jurnal, impor hanya diizinkan untuk instalasi tanpa rule enabled dan tanpa revisi tersimpan selain revisi awal. Jurnal tanpa revisi mendapat ID deterministik dari rule. Selesaikan perbedaan di instalasi lama sebelum mengambil ulang snapshot. Jangan menghapus jurnal untuk melewati pemeriksaan.
-
-## 4. Verifikasi hasil
-
-Perintah berikut membutuhkan Python 3 dengan SQLite dan hanya membaca hasil. Jangan mencetak kolom password, TOTP atau recovery code.
+Review the reported user, factor, recovery, alias, enabled-rule and audit counts. The importer preserves credentials and TOTP replay state. It discards sessions and unfinished enrollment. The new database must pass integrity and foreign key checks. Compare `meta.fw_revision` with the journal revision and verify rule order. Resolve any mismatch at the source.
 
 ```bash
-python3 - "$out" <<'PY'
-import json, pathlib, sqlite3, sys
-out = pathlib.Path(sys.argv[1])
-db = sqlite3.connect((out / "web/firewall404.db").as_uri() + "?mode=ro", uri=True)
-fw = json.loads((out / "daemon/rules.json").read_text())
-assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-assert not db.execute("PRAGMA foreign_key_check").fetchall()
-assert db.execute("PRAGMA user_version").fetchone() == (5,)
-assert db.execute("SELECT value FROM meta WHERE key='fw_revision'").fetchone()[0] == fw["revision"]
-ids = [r[0] for r in db.execute("SELECT id FROM rules WHERE enabled=1 ORDER BY priority,grp,id")]
-assert ids == [r["id"] for r in fw["rules"]]
-assert db.execute("SELECT count(*) FROM sessions").fetchone() == (0,)
-print("OK", len(ids), "enabled rules")
-PY
-if bin/firewall404-migrate -source "$snapshot" -out "$out"; then
-  echo "ERROR destination overwritten"
-  exit 1
-fi
+test ! -e /var/lib/firewall404/firewall404.db
+test ! -e /var/lib/firewall404d/rules.json
+install -m 0600 -o firewall404 -g firewall404 "$out/web/firewall404.db" /var/lib/firewall404/firewall404.db
+install -m 0600 -o root -g root "$out/daemon/rules.json" /var/lib/firewall404d/rules.json
 ```
 
-Bandingkan jumlah akun, rule dan 2FA dengan instalasi asal. Percobaan impor kedua ke tujuan yang sama harus ditolak. Direktori kerja dibuat privat dan hasil dipublikasikan melalui rename sesudah transaksi SQLite dan penulisan file selesai. Ini hanya menjamin penerbitan hasil offline. Konsistensi firewall aktif dan database ketika beralih versi memerlukan integrasi daemon dan koordinator SQLite.
+Review the generated configuration separately, including protected SSH ports. Preserve the packaged configuration before adopting any legacy settings. Reject non-loopback HTTP and check proxy settings. Never publish a partial pair of state files.
 
-Simpan hasil secara aman. Mode impor offline selesai. Untuk migrasi layanan dan cutover, ikuti [panduan deploy](deploy.md). Mode `-retire` merupakan operasi terpisah pada host Linux.
+## Cut over
+
+On a clean host without legacy kernel objects, use `firewall404-activate --access` and verify authentication. When verified legacy chains still exist, use a root console for a one-time cutover with the reviewed SSH settings and active rules.
+
+```bash
+systemd-run --unit=firewall404-cutover --wait --collect --pty \
+  --property=EnvironmentFile=/etc/firewall404/firewall404.env \
+  /usr/sbin/firewall404d -cutover
+```
+
+Test fresh SSH and forwarded connections. Type `KEEP` within 120 seconds only if all tests pass. Otherwise let the daemon restore the old chains and recover from the snapshot. An interrupted handoff is recovered at daemon startup. Resolve foreign markers manually without flushing unrelated rules. After a successful cutover activate the services and repeat the access checks.

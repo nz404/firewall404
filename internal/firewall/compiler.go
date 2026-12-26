@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"firewall404/internal/identity"
+	"firewall404/internal/panel"
 	"firewall404/internal/policy"
 )
 
@@ -43,7 +44,7 @@ func ifMatch(kind, name string) string {
 }
 
 // Call only after Snapshot.Validate. No raw expressions are accepted by RPC.
-func compile(s policy.Snapshot, family string, ports []int, ms int64) chains {
+func compile(s policy.Snapshot, family string, ports []int, ms int64, access ...panel.Config) chains {
 	var result chains
 	var derived []line
 	v6 := family == "ip6"
@@ -125,11 +126,33 @@ func compile(s policy.Snapshot, family string, ports []int, ms int64) chains {
 		}
 	}
 	result[2] = append(result[2], derived...)
+	var cfg panel.Config
+	if len(access) > 0 {
+		cfg = access[0]
+	}
 	for i, body := range result {
-		if len(body) == 0 {
+		if len(body) == 0 && !(i == 3 && cfg.Port != 0) {
 			continue
 		}
 		var guard []line
+		// Check the panel before established connections and before loopback.
+		if i == 3 && cfg.Port != 0 && (cfg.Host.IsUnspecified() || cfg.Host.Is6() == v6) {
+			match := "tcp dport " + strconv.Itoa(cfg.Port) + " "
+			if !cfg.Host.IsUnspecified() {
+				match = family + " daddr " + cfg.Host.String() + " " + match
+			}
+			sources := cfg.Allow
+			if cfg.Proxy.IsValid() {
+				sources = cfg.Proxy.String()
+			}
+			list, _ := panel.Parse(sources)
+			for _, p := range list {
+				if p.Addr().Is6() == v6 {
+					guard = append(guard, line{match + family + " saddr " + p.String() + " accept", 0})
+				}
+			}
+			guard = append(guard, line{match + "drop", 0})
+		}
 		if i == 2 || i == 3 {
 			guard = append(guard, line{"ct state established,related accept", 0})
 			if v6 {
@@ -145,6 +168,9 @@ func compile(s policy.Snapshot, family string, ports []int, ms int64) chains {
 				action = "return"
 			}
 			for _, p := range ports {
+				if i == 3 && p == cfg.Port {
+					continue
+				}
 				guard = append(guard, line{"tcp dport " + strconv.Itoa(p) + " " + action, 0})
 			}
 		}

@@ -1400,3 +1400,21 @@ dialog .actions {
     justify-self: start;
   }
 }
+
+#netTabs { gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+#netTabs [aria-pressed='true'] { color: var(--blue); background: var(--tint); border-color: var(--blue); }
+.netPanel, #netForm { display: grid; gap: 16px; padding: clamp(14px, 3vw, 24px); min-width: 0; }
+#netForm { background: var(--soft); border-radius: var(--radius); }
+#netList { min-width: 0; }
+#netList .actions, #netAdd { flex-wrap: wrap; }
+#netAdd:empty { display: none; }
+#netReview { width: min(720px, 93%); }
+#netReview p { margin: 12px 0; }
+#netPreview { max-height: 50vh; overflow: auto; margin-bottom: 16px; }
+#publicWarning { color: var(--warn); background: var(--sand); margin-bottom: 18px; }
+@media (max-width: 950px) {
+  .topbar { flex-wrap: wrap; padding-top: 12px; }
+  .topbar nav { order: 3; width: 100%; flex-wrap: wrap; }
+  .topbar nav button { flex: 1; padding-block: 12px; }
+  .topbar nav button[aria-pressed='true']:after { bottom: 0; }
+}

@@ -73,13 +73,14 @@ func one(res sql.Result, err error) error {
 }
 
 func (s *Server) account(tx *sql.Tx, a actor, op string, q accountRequest, now time.Time) (outcome, error) {
-	var out outcome
+	out := outcome{data: object{}}
 	var err error
 	switch op {
 	case "preferences":
 		if (q.Lang != "id" && q.Lang != "en") || (q.Theme != "light" && q.Theme != "dark") {
 			return out, bad("Tampilan tidak valid")
 		}
+		out.data = object{"lang": q.Lang, "theme": q.Theme}
 		err = one(tx.Exec("UPDATE users SET lang=?,theme=? WHERE id=?", q.Lang, q.Theme, a.ID))
 	case "logout", "sessions/revoke":
 		sid := a.SID
@@ -113,7 +114,7 @@ func (s *Server) account(tx *sql.Tx, a actor, op string, q accountRequest, now t
 		if e != nil {
 			return out, e
 		}
-		err = one(tx.Exec("INSERT INTO users(username,pass_hash,role) VALUES(?,?,?) ON CONFLICT(username) DO NOTHING", q.Username, hash, q.Role))
+		err = one(tx.Exec("INSERT INTO users(username,pass_hash,role,lang) VALUES(?,?,?,'en') ON CONFLICT(username) DO NOTHING", q.Username, hash, q.Role))
 		out.detail = q.Username + " " + q.Role
 	case "password", "users/update":
 		id, action := a.ID, "reset"

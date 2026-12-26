@@ -7,6 +7,7 @@ let csrf = '',
   expiry,
   settingsOpen = false,
   linuxOpen = false,
+  netOpen = false,
   pane = 'account';
 const admin = () => me.role === 'admin';
 
@@ -27,7 +28,7 @@ async function api(url, body) {
           body: JSON.stringify(body),
         },
   );
-  const d = await r.json();
+  const d = (await r.json()) ?? {};
   if (!r.ok) {
     if (r.status === 401 && url !== 'login') {
       if (csrf) location.reload();
@@ -240,11 +241,13 @@ async function load() {
   $('identity').replaceChildren(el('strong', me.user), el('small', me.role));
   for (const el of document.querySelectorAll('[data-admin]')) el.hidden = !admin();
   state = await api('state');
+  $('publicWarning').hidden = !state.openPanel;
   renderNetworkStatus();
   ruleEditor.hidden = true;
   pending();
   aliasView();
   draw();
+  if (netOpen) await refreshNetwork();
   if (settingsOpen) await settings();
   if (linuxOpen && admin()) await refreshLinux();
 }
@@ -559,17 +562,29 @@ $('logout').onclick = run(async () => {
   location.reload();
 });
 $('loginLang').onchange = (e) => appearance(e.target.value, document.documentElement.dataset.theme);
+for (const input of document.querySelectorAll('input[type=password]')) {
+  input.minLength = 8;
+  input.maxLength = 72;
+  input.oninput = () => {
+    const invalid = Array.from(input.value).length < 8 || new TextEncoder().encode(input.value).length > 72;
+    input.setCustomValidity(invalid ? tr('Password minimal 8 karakter dan maksimal 72 byte') : '');
+  };
+  input.form.addEventListener('reset', () => input.setCustomValidity(''));
+}
 const fields = (form) => Object.fromEntries(new FormData(form));
-function secure(url, data, title, reset = false) {
+async function secure(url, data, title, reset = false, retry = false) {
   if (
     state.deadline &&
-    ['live', 'rules', 'delete', 'aliases', 'backend', 'ipforward', 'restore', 'rollback', 'move'].includes(url)
+    ['network/apply', 'live', 'rules', 'delete', 'aliases', 'backend', 'ipforward', 'restore', 'rollback', 'move'].includes(url)
   )
     throw Error(tr('Konfirmasi atau batalkan perubahan sebelumnya'));
+  const verified = !retry && (await api('me')).verified;
   return new Promise((resolve, reject) => {
     const auth = $('auth'),
       form = $('authForm');
     form.reset();
+    form.elements.password.disabled = verified;
+    form.elements.password.closest('label').hidden = verified;
     $('actionTitle').textContent = title;
     $('resetLabel').hidden = !reset;
     form.elements.newPassword.disabled = !reset;
@@ -585,13 +600,17 @@ function secure(url, data, title, reset = false) {
       sent = true;
       const body = { ...data, ...fields(form) };
       if (['rules', 'aliases', 'delete', 'move', 'backend', 'restore', 'rollback'].includes(url))
-        body.revision = state.revision;
+        body.revision ??= state.revision;
       form.reset();
       auth.close();
-      resolve(api(url, body));
+      resolve(api(url, body).catch((err) => {
+        if (verified && err.status === 403 && err.message === 'Password required')
+          return secure(url, data, title, reset, true);
+        throw err;
+      }));
     };
     auth.showModal();
-    form.elements[reset ? 'newPassword' : 'password'].focus();
+    if (reset || !verified) form.elements[reset ? 'newPassword' : 'password'].focus();
   });
 }
 $('undo').onclick = run(async () => {
@@ -613,6 +632,11 @@ $('restore').onchange = run(async (e) => {
   if (!file) return;
   const data = JSON.parse(await file.text());
   if (!Array.isArray(data.rules)) throw Error(tr('Backup tidak valid', 'Invalid backup'));
+  if (data.version === 4) {
+    const override = confirm(tr('Izinkan perubahan objek eksternal saat restore? Pilih Batal untuk tetap hanya baca. Koneksi bisa terputus.',
+      'Allow changes to external network objects during restore? This may disconnect you. Cancel keeps them read-only.'));
+    return reviewNetwork({ ...data.network, replace: true, override }, data);
+  }
   await secure(
     'restore',
     { rules: data.rules, version: data.version, aliases: data.aliases },
@@ -649,15 +673,18 @@ function showPane(key) {
   for (const b of $('sections').children) b.setAttribute('aria-pressed', String(b.dataset.pane === pane));
 }
 
-function navigate(isSettings, isLinux = false) {
+function navigate(isSettings, isLinux = false, network = false) {
+  netOpen = network;
+  $('netView').hidden = !network;
+  $('netBtn').setAttribute('aria-pressed', String(network));
   linuxOpen = isLinux;
   $('linuxView').hidden = !isLinux;
   $('linuxBtn').setAttribute('aria-pressed', String(isLinux));
   settingsOpen = isSettings;
-  $('rulesView').hidden = isSettings || isLinux;
+  $('rulesView').hidden = isSettings || isLinux || network;
   $('settingsView').hidden = !isSettings;
   $('settingsBtn').setAttribute('aria-pressed', String(isSettings));
-  $('home').setAttribute('aria-pressed', String(!isSettings && !isLinux));
+  $('home').setAttribute('aria-pressed', String(!isSettings && !isLinux && !network));
   clearSecrets();
 }
 $('settingsBtn').onclick = run(async () => {
@@ -757,13 +784,17 @@ async function settings() {
     $('userList').replaceChildren(...data.users.map(userItem));
     for (const key of ['minutes', 'attempts', 'retention'])
       $('policyForm').elements[key].value = data.policy[key];
+    $('allowForm').elements.allow.value = state.allowlist || '';
+    $('clientIP').textContent = tr('Alamat Anda', 'Your address') + ' ? ' + state.clientIP;
     $('backendForm').elements.backend.value = data.policy.backend;
   }
   showPane(pane);
 }
 $('refreshSessions').onclick = run(settings);
 $('preferences').onsubmit = run(async (e) => {
-  await api('preferences', fields(e.target));
+  const chosen = fields(e.target);
+  const saved = await api('preferences', chosen);
+  appearance(saved.lang ?? chosen.lang, saved.theme ?? chosen.theme);
   await load();
   notify(tr('Tampilan disimpan', 'Appearance saved'), true);
 });

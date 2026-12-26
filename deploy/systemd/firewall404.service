@@ -11,6 +11,7 @@ Type=exec
 User=firewall404
 Group=firewall404
 EnvironmentFile=/etc/firewall404/firewall404.env
+EnvironmentFile=-/etc/firewall404/access.env
 ExecStart=/usr/bin/firewall404
 Restart=on-failure
 RestartSec=5s

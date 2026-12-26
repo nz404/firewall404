@@ -69,8 +69,16 @@ func sshPorts(ports map[int]bool) error {
 	return nil
 }
 func protected() ([]int, error) {
-	set := map[int]bool{22: true, 8080: true}
-	for _, key := range []string{"FIREWALL404_PORT", "FIREWALL404_PROTECTED_PORTS"} {
+	set := map[int]bool{22: true}
+	panel := 8080
+	if v, ok := os.LookupEnv("FIREWALL404_PORT"); ok {
+		if !policy.Port(v) {
+			return nil, errors.New("invalid panel port")
+		}
+		panel, _ = strconv.Atoi(v)
+	}
+	set[panel] = true
+	for _, key := range []string{"FIREWALL404_PORT", "FIREWALL404_PROTECTED_PORTS", "FIREWALL404_SSH_PORTS"} {
 		value, ok := os.LookupEnv(key)
 		if !ok {
 			continue
@@ -84,11 +92,21 @@ func protected() ([]int, error) {
 				return nil, errors.New("port manajemen tidak valid")
 			}
 			n, _ := strconv.Atoi(s)
+			if key == "FIREWALL404_SSH_PORTS" && n == panel {
+				return nil, errors.New("SSH and panel ports overlap")
+			}
 			set[n] = true
 		}
 	}
-	if err := sshPorts(set); err != nil {
+	ssh := map[int]bool{22: true}
+	if err := sshPorts(ssh); err != nil {
 		return nil, err
+	}
+	if ssh[panel] {
+		return nil, errors.New("panel port conflicts with SSH")
+	}
+	for p := range ssh {
+		set[p] = true
 	}
 	if len(set) > 128 {
 		return nil, errors.New("terlalu banyak port manajemen")

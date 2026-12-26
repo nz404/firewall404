@@ -194,7 +194,7 @@ func persist(tx *sql.Tx, d transition.Draft) error {
 	if snap.Backend != d.Config.Backend || !slices.Equal(snap.Rules, d.Config.Rules) {
 		return errors.New("proyeksi SQLite berbeda dari transaksi")
 	}
-	if p.Operation == "live" || p.Operation == "ipforward" {
+	if p.Operation == "network/apply" || p.Operation == "live" || p.Operation == "ipforward" {
 		// No managed rules changed. Preserve the previous managed undo snapshot.
 		return (actor{Name: p.Username, IP: p.IP}).audit(tx, "confirm", p.Operation+" "+d.Config.Revision)
 	}

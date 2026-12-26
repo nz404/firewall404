@@ -12,11 +12,14 @@ import (
 	"strings"
 
 	"firewall404/internal/firewall"
+	"firewall404/internal/network"
+	"firewall404/internal/panel"
 	"firewall404/internal/transition"
 )
 
 type change struct {
-	Edit *firewall.Edit `json:"edit,omitempty"`
+	Network *network.Change
+	Edit    *firewall.Edit `json:"edit,omitempty"`
 	row
 	Revision, PreviewRevision, Password, Operation, Direction, Backend, Ports string
 	Version                                                                   int
@@ -62,10 +65,19 @@ func (s *Server) state(a actor, op string) (any, error) {
 			return nil, fault{409, "Selesaikan perubahan terlebih dahulu"}
 		}
 		out["version"] = 3
+		if st.Allow != "" {
+			out["version"] = 4
+			out["network"] = network.Change{Replace: true, Steps: network.Desired(st.Managed.Network), Allow: st.Allow}
+		}
 		return out, nil
 	}
 	out["revision"] = st.Revision
 	out["protectedPorts"] = st.Protected
+	if a.admin() {
+		out["allowlist"] = st.Allow
+		out["clientIP"] = a.IP
+		out["openPanel"] = st.Public && panel.Unrestricted(st.Allow)
+	}
 	out["backend"] = st.Backend
 	out["managed4"] = st.Managed.IPv4
 	out["managed6"] = st.Managed.IPv6
@@ -131,8 +143,33 @@ func (s *Server) network(a actor, op string, q change) (any, error) {
 	}
 	c := p.Config
 	var action *firewall.Action
+	var netChange *network.Change
+	preview := op == "network/preview" || op == "restore/preview"
+	if op == "restore/preview" {
+		op = "restore"
+	}
+	if op == "network/preview" {
+		op = "network/apply"
+	}
 	var detail string
+	if op == "network/apply" || op == "restore" && q.Version == 4 {
+		if q.Network == nil || q.Network.Replace != (op == "restore") || op == "restore" && q.Network.Allow == "" {
+			return nil, bad("Invalid network request")
+		}
+		netChange = q.Network
+		netChange.Client = a.IP
+		if netChange.Allow != "" {
+			if !panel.Allows(netChange.Allow, a.IP) {
+				return nil, bad("Invalid allowlist or current IP excluded")
+			}
+		}
+		raw, _ := json.Marshal(netChange)
+		detail = " " + string(raw)
+	} else if q.Network != nil || preview {
+		return nil, bad("Invalid network request")
+	}
 	switch op {
+	case "network/apply":
 	case "live":
 		if q.Edit == nil || len(q.Edit.Key) != 64 || !slices.Contains([]string{"accept", "drop", "dnat"}, q.Edit.Action) || q.Edit.Port < 1 || q.Edit.Port > 65535 {
 			return nil, bad("Pilih ulang rule Linux")
@@ -157,6 +194,13 @@ func (s *Server) network(a actor, op string, q change) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if preview {
+		res, e := s.fw.Call(firewall.Request{Op: "preview", Base: st.Revision, Config: &snap, Network: netChange})
+		if e != nil {
+			return nil, bad(e.Error())
+		}
+		return object{"script": res.Preview, "proof": res.Proof, "revision": st.Revision}, nil
+	}
 	if op == "preview" {
 		reply, err := s.fw.Call(firewall.Request{Op: "preview", Base: st.Revision, Config: &snap})
 		if err != nil {
@@ -171,9 +215,9 @@ func (s *Server) network(a actor, op string, q change) (any, error) {
 	if err = s.record(a, "apply.request", op+detail+" "+st.Revision); err != nil {
 		return nil, err
 	}
-	reply, err := s.coord.ApplyAction(st.Revision, snap.Backend, snap.Rules, data, action)
+	reply, err := s.coord.ApplyAction(st.Revision, snap.Backend, snap.Rules, data, action, netChange)
 	if err != nil {
-		if _, syncErr := s.coord.Sync(); syncErr == nil && action != nil {
+		if _, syncErr := s.coord.Sync(); syncErr == nil && (action != nil || netChange != nil) {
 			return nil, fault{409, "Perubahan ditolak. Muat ulang dan periksa port, rule, atau status forwarding."}
 		}
 		return nil, unavailable(err)
@@ -246,7 +290,7 @@ func (s *Server) edit(c *configuration, op string, q change) error {
 			return bad("Operasi alias tidak valid")
 		}
 	case "restore":
-		if q.Version < 1 || q.Version > 3 || q.Rules == nil || q.Version == 3 && q.Aliases == nil || q.Version < 3 && len(q.Aliases) != 0 {
+		if q.Version < 1 || q.Version > 4 || q.Rules == nil || q.Version >= 3 && q.Aliases == nil || q.Version < 3 && len(q.Aliases) != 0 {
 			return bad("Backup tidak valid")
 		}
 		c.Rules = q.Rules

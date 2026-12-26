@@ -1,5 +1,33 @@
 'use strict';
 const english = {
+  'Nama pengguna tidak valid': 'Invalid username',
+  'Tampilan tidak valid': 'Invalid appearance settings',
+  'ID sesi tidak valid': 'Invalid session ID',
+  'Kebijakan tidak valid': 'Invalid policy',
+  'Akun tidak valid': 'Invalid account',
+  'Role tidak valid': 'Invalid role',
+  'Operasi akun tidak valid': 'Invalid account operation',
+  'Status 2FA sudah berubah': 'Two-factor status changed',
+  'Selesaikan perubahan terlebih dahulu': 'Finish the current change first',
+  'Family tidak valid': 'Invalid address family',
+  'Nama rule wajib diisi': 'Rule name is required',
+  'Posisi tidak valid': 'Invalid position',
+  'Operasi alias tidak valid': 'Invalid alias operation',
+  'Backup tidak valid': 'Invalid backup',
+  'Belum ada perubahan': 'No changes to undo',
+  'Riwayat tidak valid': 'Invalid history',
+  'Alias sumber tidak cocok': 'Incompatible source alias',
+  'Alias port tidak cocok': 'Incompatible port alias',
+  'JSON tidak valid': 'Invalid JSON',
+  'Tidak ditemukan': 'Not found',
+  'Gunakan JSON': 'Use JSON',
+  'Payload terlalu besar': 'Payload too large',
+  'Metode tidak diizinkan': 'Method not allowed',
+  'Akses panel': 'Panel access',
+  'Allowlist terbuka. Batasi akses panel dan aktifkan 2FA.': 'The panel allowlist is open. Restrict access and enable 2FA.',
+  'Kelola objek eksternal untuk perubahan ini': 'Manage external objects for this change',
+  'Pengelola lain dapat membatalkan perubahan ini. Koneksi SSH dan panel bisa terputus. Siapkan akses console.': 'Another manager may overwrite these changes. You may lose SSH and panel access. Keep a console available.',
+  'Uji koneksi baru. Tanpa konfirmasi dalam 120 detik, perubahan dibatalkan.': 'Test a new connection. Changes roll back unless confirmed within 120 seconds.',
   'Setelah dikonfirmasi, daemon akan mengaktifkan kembali forwarding saat dimulai. Periksa akses dari koneksi baru sebelum konfirmasi.':
     'After confirmation the daemon enables forwarding on startup. Test access from a new connection before confirming.',
   'Perubahan ditolak. Muat ulang dan periksa port, rule, atau status forwarding.':
@@ -24,7 +52,7 @@ const english = {
   'IP tujuan': 'Destination IP',
   'Port tujuan': 'Destination port',
   'Aksi': 'Action',
-  'Uji koneksi baru sebelum memilih Pertahankan. Tanpa konfirmasi dalam 60 detik, watchdog akan mengembalikan rule semula.': 'Test a new connection before choosing Keep. The watchdog restores the original rule after 60 seconds without confirmation.',
+  'Uji koneksi baru sebelum memilih Pertahankan. Tanpa konfirmasi dalam 120 detik, watchdog akan mengembalikan rule semula.': 'Test a new connection before choosing Keep. The watchdog restores the original rule after 120 seconds without confirmation.',
   'Tinjau perubahan': 'Review changes',
   'Pilih chain': 'Choose a chain',
   'Cari IP, port, aksi…': 'Search IP, port, action…',
@@ -128,8 +156,8 @@ const english = {
   Gelap: 'Dark',
   'Simpan tampilan': 'Save appearance',
   'Ganti password': 'Change password',
-  'Gunakan minimal 12 karakter dan maksimal 72 byte. Semua sesi akun ini akan berakhir.':
-    'Use at least 12 characters and at most 72 bytes. This signs you out on all devices.',
+  'Gunakan minimal 8 karakter dan maksimal 72 byte. Semua sesi akun ini akan berakhir.':
+    'Use at least 8 characters and at most 72 bytes. This signs you out on all devices.',
   'Password baru': 'New password',
   'Ulangi password baru': 'Repeat new password',
   'Autentikasi dua faktor': 'Two-factor authentication',
@@ -178,7 +206,7 @@ const english = {
   'Username sudah digunakan': 'Username already in use',
   'Username atau role tidak valid': 'Invalid username or role',
   'Pilih password baru yang berbeda': 'Choose a different password',
-  'Password minimal 12 karakter dan maksimal 72 byte': 'Use at least 12 characters and at most 72 bytes',
+  'Password minimal 8 karakter dan maksimal 72 byte': 'Use at least 8 characters and at most 72 bytes',
   'Batas kebijakan tidak valid': 'Invalid policy limits',
   'Sesi tidak ditemukan': 'Session not found',
   'Sesi tidak valid': 'Invalid session',
@@ -210,7 +238,7 @@ const english = {
   'Tersimpan, penyelesaian jurnal tertunda. Periksa service Firewall 404.':
     'Saved. Journal finalization is pending. Check the Firewall 404 service.',
 };
-let language = 'id';
+let language = 'en';
 const tr = (id, en) => (language === 'en' ? en || english[id] || id : id);
 const originals = [];
 const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -233,7 +261,7 @@ originals.push([
   'Batalkan perubahan terakhir',
 ]);
 function appearance(lang, theme) {
-  language = lang === 'en' ? 'en' : 'id';
+  language = lang === 'id' ? 'id' : 'en';
   document.documentElement.lang = language;
   document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light';
   for (const [node, key, initial, label] of originals) node[key] = initial.replace(label, tr(label));
@@ -243,7 +271,7 @@ function appearance(lang, theme) {
   } catch {}
 }
 try {
-  appearance(...JSON.parse(localStorage.getItem('firewall404.display') || '["id","light"]'));
+  appearance(...JSON.parse(localStorage.getItem('firewall404.display') || '["en","light"]'));
 } catch {
-  appearance('id', 'light');
+  appearance('en', 'light');
 }
