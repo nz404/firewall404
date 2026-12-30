@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/nz404/firewall404/security/advisories/new
+    about: Use GitHub private reporting. If unavailable, keep details private and read the security policy.
+  - name: Security policy
+    url: https://github.com/nz404/firewall404/security/policy
+    about: Check supported versions, reporting instructions and response targets.
