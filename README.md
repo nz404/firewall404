@@ -118,7 +118,7 @@ To download the latest signed release and activate it, run `bash install.sh --fi
 
 Use Go 1.27.5 for the release build, with Make, Git and Bash. The application keeps Go 1.26.12 as its module minimum. CI reads the `toolchain` directive in `go.mod`. The package builder uses nFPM v2.49.2. Run `make test`, then `make tools` and `make packages ARCH=amd64 NFPM="$PWD/bin/tools/nfpm"`. Repeat with `ARCH=arm64`. Check the version printed by `sh deploy/packaging/version.sh` before packaging.
 
-The package includes `/usr/share/doc/firewall404/THIRD-PARTY-NOTICES.txt` generated from the actual binary dependencies. The repository build checks the embedded text in both package formats before publishing. After changing dependencies, run `go run ./deploy/packaging/notices -wireguard > docs/wireguard-licenses.txt` from the repository root in Bash. Then run `make test` to verify the dependency files and the checked-in notices.
+The package includes `/usr/share/doc/firewall404/THIRD-PARTY-NOTICES.txt` generated from the actual binary dependencies. The repository build checks the embedded text in both package formats before publishing. After changing dependencies, run `go run ./deploy/packaging/notices -wireguard > docs/wireguard-notices.txt` from the repository root in Bash. Then run `make test` to verify the dependency files and the checked-in notices.
 
 ## Activate
 
@@ -380,7 +380,7 @@ For a cold-boot test, confirm a block, apply a temporary disable and reboot befo
 
 WireGuard starts off. Existing installations keep their current rules, zones and keys. Enable interface zones first. In **Network → WireGuard**, add a server and peers, then review and confirm the change within 120 seconds. The VPN zone is exclusive to managed tunnels. Allow the desired UDP port explicitly in **Zones**. Confirm that a new SSH connection and the panel still work before keeping the trial.
 
-Use **Config and QR** only over HTTPS or a trusted loopback connection. The profile contains a client private key. Store all backups encrypted, including offline system copies. Read the [setup, recovery and VM test guide](docs/wireguard.md) and [dependency notices](docs/wireguard-licenses.txt).
+Use **Config and QR** only over HTTPS or a trusted loopback connection. The profile contains a client private key. Store all backups encrypted, including offline system copies. Read the [setup, recovery and VM test guide](docs/wireguard.md) and [dependency notices](docs/wireguard-notices.txt).
 
 ## Try interface zones in v2.1.0
 
@@ -557,4 +557,4 @@ Run `sudo bash uninstall.sh` from the checkout, or use `sudo apt remove firewall
 
 </details>
 
-[MIT license](LICENSE)
+Firewall 404 is licensed under the [MIT license](LICENSE). The [WireGuard dependency notices](docs/wireguard-notices.txt) cover the third-party components used by the VPN feature.

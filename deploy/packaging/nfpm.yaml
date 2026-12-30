@@ -117,7 +117,7 @@ contents:
     dst: /usr/share/doc/firewall404/wireguard.md
     file_info:
       mode: 0644
-  - src: docs/wireguard-licenses.txt
+  - src: docs/wireguard-notices.txt
     dst: /usr/share/doc/firewall404/wireguard-licenses.txt
     file_info:
       mode: 0644

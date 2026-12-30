@@ -25,7 +25,7 @@ test:
 	sh deploy/packaging/version.sh
 	go mod tidy -diff
 	go mod verify
-	bash -o pipefail -c 'go run ./deploy/packaging/notices -wireguard | cmp - docs/wireguard-licenses.txt'
+	bash -o pipefail -c 'go run ./deploy/packaging/notices -wireguard | cmp - docs/wireguard-notices.txt'
 	bash -o pipefail -c 'go test -v -count=1 ./... | bash test/scripts/require-pass.sh TestSecurity TestFactorReplay TestLimitsAndExpiry TestOrigins TestTransaction TestAtomicAndProtected TestTimeoutAndLateConfirmation TestScheduleAndRestart TestSetupExposure TestPanelExposure TestRequiredNotices'
 	go vet ./...
 	CGO_ENABLED=0 GOOS=linux GOARCH="$$ARCH" go vet ./...

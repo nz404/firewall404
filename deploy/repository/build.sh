@@ -52,8 +52,8 @@ for arch in amd64 arm64; do
     dpkg-deb --fsys-tarfile "dist/$deb" | bsdtar -xOf - "*$notices" | cmp - "$expected"
     bsdtar -xOf "dist/$rpm" "*$notices" | cmp - "$expected"
     wg=usr/share/doc/firewall404/wireguard-licenses.txt
-    dpkg-deb --fsys-tarfile "dist/$deb" | bsdtar -xOf - "*$wg" | cmp - docs/wireguard-licenses.txt
-    bsdtar -xOf "dist/$rpm" "*$wg" | cmp - docs/wireguard-licenses.txt
+    dpkg-deb --fsys-tarfile "dist/$deb" | bsdtar -xOf - "*$wg" | cmp - docs/wireguard-notices.txt
+    bsdtar -xOf "dist/$rpm" "*$wg" | cmp - docs/wireguard-notices.txt
     echo "Verified DEB and RPM notices for $arch"
     sign "dist/$deb"
     # nFPM's original checksums predate the embedded RPM signature.
