@@ -2,11 +2,36 @@
 
 Manage Linux firewall rules, NAT and network interfaces from a small Go web panel. Preview changes, test a new connection and keep them within **120 seconds**. If you lose contact, the root daemon rolls back the pending change.
 
-![Firewall 404 dashboard from the previous release](docs/images/dashboard.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png">
+  <img src="docs/images/dashboard.png" alt="Firewall 404 dashboard with resource usage, interface traffic, service status and active connections">
+</picture>
+
+*Firewall 404 2.1.0 beta with sample traffic and connection data.*
+
+<details>
+<summary>Firewall rules, sign-in and account settings</summary>
+
+![Firewall rules with port forwarding, WireGuard and DNS examples](docs/images/firewall.png)
+
+![Sign-in form with an optional two-factor authentication code](docs/images/login.png)
+
+![Account settings with language, theme and password controls](docs/images/settings.png)
+
+</details>
+
+<details>
+<summary>Mobile screenshots</summary>
+
+| Dashboard | Sign-in | Account settings |
+| :---: | :---: | :---: |
+| ![Mobile dashboard](docs/images/dashboard-mobile.png) | ![Mobile sign-in form](docs/images/login-mobile.png) | ![Mobile account settings](docs/images/settings-mobile.png) |
+
+</details>
 
 [2.1.0 release notes](docs/release.md) · [Release downloads](https://github.com/nz404/firewall404/releases) · [Deployment](docs/deploy.md) · [Network and rules](docs/rules.md) · [VM checks](docs/vm.md)
 
-The screenshots in this guide show the previous interface. New accounts start in English and follow the device's light or dark theme. Under **Settings > My account > Appearance**, choose **Auto (follow system)**, **Light** or **Dark** and select **Save appearance**. Bahasa Indonesia is also available.
+New accounts start in English and follow the device's light or dark theme. Under **Settings > My account > Appearance**, choose **Auto (follow system)**, **Light** or **Dark** and select **Save appearance**. Bahasa Indonesia is also available.
 
 ## Features
 
@@ -547,14 +572,5 @@ Run `sudo bash uninstall.sh` from the checkout, or use `sudo apt remove firewall
 | Login loops | Check HTTPS, cookie settings, proxy headers and the server clock. For Local use the SSH tunnel. |
 | Changes disappeared | Check the audit log for cancellation or timeout. Only the session that started a trial can confirm it. |
 | Daemon will not start | Inspect `sudo journalctl -b -u firewall404d -u firewall404 -n 100`. Preserve both state directories on a revision mismatch. Never flush the ruleset to fix a mismatch. |
-
-<details>
-<summary>More screenshots from the previous release</summary>
-
-![Sign-in page](docs/images/login.png)
-![Account settings](docs/images/settings.png)
-![Dark dashboard](docs/images/dashboard-dark.png)
-
-</details>
 
 Firewall 404 is licensed under the [MIT license](LICENSE). The [WireGuard dependency notices](docs/wireguard-notices.txt) cover the third-party components used by the VPN feature.
