@@ -43,6 +43,8 @@ Suricata 8 is available from sources such as [Debian trixie-backports](https://p
 
 ## Completion and recovery
 
+Run `cat /usr/lib/firewall404/BUILD-COMMIT` to compare the installed build with the expected Git commit. A `+local` suffix indicates uncommitted changes at build time. Minimal systems may omit package documentation, so the wizard reads this file from the application directory.
+
 The completion banner requires both running systemd units, a listener owned by the web process and a working daemon status call. An installation error suppresses the success banner. Check the individual module results. A narrow console uses a plain title. Verify the displayed port and TLS fingerprint before signing in. The default account on a fresh install is `admin`. No password is printed.
 
 Use `sudo journalctl -b -u firewall404d -u firewall404` and `sudo firewall404-safe` from the provider console if needed. Use `sudo firewall404-uninstall` to remove the main package. It retains application data, active kernel rules, optional packages and their service masks. Review those separately before returning the machine to another use. Do not unmask stock daemons while the gateway manages them.

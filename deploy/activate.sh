@@ -238,7 +238,7 @@ report() {
         url="$scheme://$host:$tcp/"
     fi
     version=$(/usr/bin/firewall404 --version)
-    commit=$(< /usr/share/doc/firewall404/BUILD-COMMIT)
+    commit=$(< /usr/lib/firewall404/BUILD-COMMIT)
     core_ready || die "A core service is not ready. Check journalctl -u firewall404d -u firewall404."
     if (( module_failure == 0 )); then title; fi
     echo "$version | commit $commit"

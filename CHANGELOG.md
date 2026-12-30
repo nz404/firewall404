@@ -31,6 +31,7 @@ All notable changes to Firewall 404 are documented here. The format follows [Kee
 
 ### Fixed
 
+- Keep the build identifier available to the activation wizard on minimal installations that exclude files under `/usr/share/doc`.
 - BGP previews on FRR 10.5.1 use `vtysh -C` to avoid a `bgpd -C` abort with active peers. [Ubuntu AppArmor instructions](README.md#optional-dynamic-routing-with-frr) cover access to the private routing directory.
 - Newly created bridges and VLANs retain their Firewall 404 ownership marker on kernels that ignore the interface alias during creation. The daemon verifies the new interface before setting the marker.
 

@@ -52,7 +52,7 @@ contents:
     file_info:
       mode: 0644
   - src: bin/BUILD-COMMIT
-    dst: /usr/share/doc/firewall404/BUILD-COMMIT
+    dst: /usr/lib/firewall404/BUILD-COMMIT
     file_info:
       mode: 0644
   - src: uninstall.sh
