@@ -184,14 +184,14 @@ func execute(s Step) error {
 		a.Name = s.Name
 		a.Alias = marker
 		if s.Kind == "bridge" {
-			return nl.LinkAdd(&nl.Bridge{LinkAttrs: a})
+			return addManaged(&nl.Bridge{LinkAttrs: a})
 		}
 		parent, e := nl.LinkByName(s.Parent)
 		if e != nil {
 			return e
 		}
 		a.ParentIndex = parent.Attrs().Index
-		return nl.LinkAdd(&nl.Vlan{LinkAttrs: a, VlanId: s.VLAN})
+		return addManaged(&nl.Vlan{LinkAttrs: a, VlanId: s.VLAN})
 	}
 	if err != nil {
 		if s.Remove {
@@ -248,6 +248,30 @@ func execute(s Step) error {
 		return nl.RouteAdd(r)
 	}
 	return nil
+}
+
+// Some kernels ignore IFLA_IFALIAS on creation. Only mark the device
+// returned by an exclusive successful add, never an existing link.
+func addManaged(link nl.Link) error {
+	if err := nl.LinkAdd(link); err != nil {
+		return err
+	}
+	a := link.Attrs()
+	if a.Index <= 0 {
+		return errors.New("missing new interface index")
+	}
+	created, err := nl.LinkByIndex(a.Index)
+	if err != nil {
+		return err
+	}
+	if created.Type() != link.Type() || created.Attrs().Name != a.Name ||
+		created.Attrs().ParentIndex != a.ParentIndex || created.Attrs().Alias != "" && created.Attrs().Alias != marker {
+		return errors.New("new interface identity changed")
+	}
+	if created.Attrs().Alias == marker {
+		return nil
+	}
+	return nl.LinkSetAlias(created, marker)
 }
 
 func Run(steps []Step, recovery bool) error {

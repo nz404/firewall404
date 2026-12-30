@@ -45,17 +45,27 @@ type alias struct {
 	Ports    string `json:"ports"`
 }
 type configuration struct {
-	Rules   []row   `json:"rules"`
-	Aliases []alias `json:"aliases"`
-	Backend string  `json:"backend"`
+	Zones   *policy.ZoneConfig `json:"zones,omitempty"`
+	Rules   []row              `json:"rules"`
+	Aliases []alias            `json:"aliases"`
+	Backend string             `json:"backend"`
 }
 type proposal struct {
+	Policy                       *accessPolicy
 	Config                       configuration
 	SID, Username, IP, Operation string
 }
 
 func loadConfig(tx *sql.Tx) (configuration, error) {
 	var c configuration
+	var zones string
+	if err := tx.QueryRow("SELECT value FROM meta WHERE key='firewall404_zones'").Scan(&zones); err == nil {
+		if err = json.Unmarshal([]byte(zones), &c.Zones); err != nil {
+			return c, err
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return c, err
+	}
 	if err := tx.QueryRow("SELECT backend FROM settings WHERE id=1").Scan(&c.Backend); err != nil {
 		return c, err
 	}
@@ -114,7 +124,7 @@ func (r *row) normalize() error {
 var aliasName = regexp.MustCompile("^[a-zA-Z0-9_.-]{1,48}$")
 
 func (c configuration) project(rev string) (policy.Snapshot, error) {
-	snap := policy.Snapshot{Format: 1, Revision: rev, Backend: c.Backend, Rules: []policy.Rule{}}
+	snap := policy.Snapshot{Format: 1, Revision: rev, Backend: c.Backend, Rules: []policy.Rule{}, Zones: c.Zones}
 	if c.Backend == "nftables" {
 		snap.Backend = "nft"
 	} else if c.Backend != "auto" && c.Backend != "iptables" {
@@ -191,8 +201,16 @@ func persist(tx *sql.Tx, d transition.Draft) error {
 	if err != nil {
 		return err
 	}
-	if snap.Backend != d.Config.Backend || !slices.Equal(snap.Rules, d.Config.Rules) {
+	if snap.Backend != d.Config.Backend || !slices.Equal(snap.Rules, d.Config.Rules) || !snap.Zones.Equal(d.Config.Zones) {
 		return errors.New("proyeksi SQLite berbeda dari transaksi")
+	}
+	if p.Policy != nil {
+		if p.Operation != "restore" {
+			return denied
+		}
+		if err = p.Policy.save(tx); err != nil {
+			return err
+		}
 	}
 	if p.Operation == "network/apply" || p.Operation == "live" || p.Operation == "ipforward" {
 		// No managed rules changed. Preserve the previous managed undo snapshot.
@@ -208,6 +226,18 @@ func persist(tx *sql.Tx, d transition.Draft) error {
 	}
 	if _, err = tx.Exec("INSERT OR REPLACE INTO meta(key,value) VALUES('previous',?)", string(previous)); err != nil {
 		return err
+	}
+	if !before.Zones.Equal(c.Zones) {
+		raw, err := json.Marshal(c.Zones)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT OR REPLACE INTO meta(key,value) VALUES('firewall404_zones',?)", string(raw)); err != nil {
+			return err
+		}
+	}
+	if p.Operation == "zones/apply" {
+		return (actor{Name: p.Username, IP: p.IP}).audit(tx, "confirm", p.Operation+" "+d.Config.Revision)
 	}
 	if _, err = tx.Exec("DELETE FROM rules; DELETE FROM aliases"); err != nil {
 		return err

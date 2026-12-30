@@ -1,5 +1,29 @@
 'use strict';
 const english = {
+  'Aktifkan 2FA untuk semua admin sebelum memperluas akses panel ke jaringan publik.': 'Enable 2FA for all administrators before extending panel access to a public network.',
+  Proteksi: 'Protection',
+  'Setelan proteksi tidak valid atau DNS belum aktif di zona': 'Invalid protection settings or missing zone DNS scope',
+  'Riwayat konfigurasi dan backup': 'Configuration history and backups',
+  'Dari versi': 'From version',
+  'Ke versi': 'To version',
+  'Bandingkan': 'Compare',
+  'Tinjau pemulihan versi tujuan': 'Preview restoring selected target',
+  'Backup terenkripsi': 'Encrypted backups',
+  'Simpan kunci privat di luar server. Dekripsi file dengan age sebelum mengimpor JSON.': 'Keep the private key offline. Decrypt with age before importing JSON.',
+  'Kunci publik age': 'Public age key',
+  'Jam UTC': 'UTC hour',
+  'Setiap hari': 'Daily',
+  'Simpan jadwal': 'Save schedule',
+  'Backup sekarang': 'Back up now',
+  'Unduh file age': 'Download age file',
+  'Tinjau kembali backup di sesi ini': 'Preview this backup again in this session',
+  'Jam UTC tidak valid': 'Invalid UTC hour',
+  'Kunci publik age tidak valid': 'Invalid public age key',
+  Zona: 'Zones',
+  'Tidak ada perubahan zona': 'No zone changes',
+  'Tinjau kembali zona di sesi ini': 'Preview zones again in this session',
+  'Kebijakan zona tidak valid atau duplikat': 'Invalid or duplicate zone policy',
+  'Gunakan hingga 128 interface unik selain loopback': 'Use up to 128 distinct non-loopback interfaces',
   'Nama pengguna tidak valid': 'Invalid username',
   'Tampilan tidak valid': 'Invalid appearance settings',
   'ID sesi tidak valid': 'Invalid session ID',
@@ -101,7 +125,26 @@ const english = {
   'Koneksi serentak (0 tanpa batas)': 'Concurrent connections (0 unlimited)',
   'Mulai (waktu lokal)': 'Starts (local time)',
   'Berakhir (waktu lokal)': 'Expires (local time)',
-  'Log kernel': 'Kernel log',
+  'Dasbor': 'Dashboard',
+  'Trafik interface': 'Interface traffic',
+  'Status layanan': 'Service status',
+  'Koneksi aktif': 'Active connections',
+  'Filter koneksi': 'Filter connections',
+  'Cari IP, port, protokol, status': 'Search IP, port, protocol, state',
+  'Sisa waktu': 'Time left',
+  'Log paket': 'Packet logging',
+  'Tanpa log': 'Off',
+  'Log langsung dan kernel': 'Live log and kernel',
+  'Log langsung': 'Live log',
+  'Filter log': 'Filter log',
+  'Semua aksi': 'All actions',
+  'Diterima': 'Accepted',
+  'Diblokir': 'Blocked',
+  'Semua protokol': 'All protocols',
+  'Jeda': 'Pause',
+  'Waktu': 'Time',
+  'Sumber': 'Source',
+  'Tujuan': 'Destination',
   'Jadwal tidak valid': 'Invalid schedule',
   'Alias tidak valid': 'Invalid alias',
   'Alias tidak ditemukan': 'Alias not found',
@@ -119,15 +162,14 @@ const english = {
   Keluar: 'Sign out',
   'Tambah rule': 'Add rule',
   'Batalkan perubahan terakhir': 'Undo last change',
-  'Unduh backup': 'Download backup',
-  'Pulihkan backup': 'Restore backup',
+  'Unduh JSON tanpa enkripsi': 'Download unencrypted JSON',
+  'Pulihkan dari JSON': 'Restore from JSON',
   Nama: 'Name',
   Grup: 'Group',
   'Keluarga IP': 'IP family',
   Tipe: 'Type',
   'Redirect lokal': 'Local redirect',
   Protokol: 'Protocol',
-  'Semua (SNAT/Masq)': 'All (SNAT/Masq)',
   'Interface masuk': 'Inbound interface',
   'Interface keluar': 'Outbound interface',
   'Sumber IPv4 (kosong berarti semua)': 'IPv4 sources (blank for all)',
@@ -152,6 +194,7 @@ const english = {
   Tampilan: 'Appearance',
   Bahasa: 'Language',
   Tema: 'Theme',
+  'Otomatis (ikuti sistem)': 'Auto (follow system)',
   Terang: 'Light',
   Gelap: 'Dark',
   'Simpan tampilan': 'Save appearance',
@@ -172,6 +215,7 @@ const english = {
   'Muat ulang': 'Refresh',
   'Tambah pengguna': 'Add user',
   'Password awal': 'Initial password',
+  'Notifikasi': 'Notifications',
   'Kebijakan akses': 'Access policy',
   'Durasi sesi (menit)': 'Session duration (minutes)',
   'Batas percobaan login per 15 menit': 'Login attempt limit per 15 minutes',
@@ -261,17 +305,9 @@ originals.push([
   'Batalkan perubahan terakhir',
 ]);
 function appearance(lang, theme) {
-  language = lang === 'id' ? 'id' : 'en';
-  document.documentElement.lang = language;
-  document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light';
+  panelDisplay.save(lang, theme);
+  language = panelDisplay.lang;
   for (const [node, key, initial, label] of originals) node[key] = initial.replace(label, tr(label));
   document.getElementById('loginLang').value = language;
-  try {
-    localStorage.setItem('firewall404.display', JSON.stringify([language, theme]));
-  } catch {}
 }
-try {
-  appearance(...JSON.parse(localStorage.getItem('firewall404.display') || '["en","light"]'));
-} catch {
-  appearance('en', 'light');
-}
+appearance(panelDisplay.lang);

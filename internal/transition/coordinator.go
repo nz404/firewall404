@@ -47,16 +47,24 @@ type Coordinator struct {
 	db      *sql.DB
 	client  Client
 	persist Persist
-	discard Persist
+	discard func(*sql.Tx, Draft, firewall.Reply) error
+	commit  func(*sql.Tx, Draft, firewall.Reply) error
 }
 
 func New(db *sql.DB, client Client, persist Persist) *Coordinator {
 	return &Coordinator{db: db, client: client, persist: persist}
 }
 
+// OnCommit runs once in the confirmed transaction, including crash recovery.
+func (c *Coordinator) OnCommit(fn func(*sql.Tx, Draft, firewall.Reply) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.commit = fn
+}
+
 // OnDiscard registers a transactional audit hook for uncommitted proposals.
 // A lost RPC reply, timeout and explicit cancellation all reconcile here.
-func (c *Coordinator) OnDiscard(fn Persist) {
+func (c *Coordinator) OnDiscard(fn func(*sql.Tx, Draft, firewall.Reply) error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.discard = fn
@@ -116,6 +124,11 @@ func (c *Coordinator) reconcile() (firewall.Reply, error) {
 		if err = c.persist(tx, *d); err != nil {
 			return status, err
 		}
+		if c.commit != nil {
+			if err = c.commit(tx, *d, status); err != nil {
+				return status, err
+			}
+		}
 		result, err := tx.Exec("UPDATE meta SET value=? WHERE key='fw_revision' AND value=?", status.Revision, rev)
 		if err != nil {
 			return status, err
@@ -125,7 +138,7 @@ func (c *Coordinator) reconcile() (firewall.Reply, error) {
 		}
 	case rev: // Rejected, cancelled or rolled back. Stable rows are untouched.
 		if c.discard != nil {
-			if err = c.discard(tx, *d); err != nil {
+			if err = c.discard(tx, *d, status); err != nil {
 				return status, err
 			}
 		}
@@ -143,12 +156,12 @@ func (c *Coordinator) Sync() (firewall.Reply, error) {
 	return c.reconcile()
 }
 func (c *Coordinator) Apply(base, backend string, rules []policy.Rule, data json.RawMessage) (firewall.Reply, error) {
-	return c.ApplyAction(base, backend, rules, data, nil, nil)
+	return c.ApplySnapshot(base, policy.Snapshot{Format: 1, Backend: backend, Rules: rules}, data, nil, nil, "")
 }
 
-// ApplyAction reserves the same durable revision for a standalone kernel
+// ApplySnapshot reserves the same durable revision for a standalone kernel
 // operation. The daemon takes its managed snapshot from its own journal.
-func (c *Coordinator) ApplyAction(base, backend string, rules []policy.Rule, data json.RawMessage, action *firewall.Action, change *network.Change) (firewall.Reply, error) {
+func (c *Coordinator) ApplySnapshot(base string, snap policy.Snapshot, data json.RawMessage, action *firewall.Action, change *network.Change, zoneProof string) (firewall.Reply, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	status, err := c.reconcile()
@@ -165,7 +178,8 @@ func (c *Coordinator) ApplyAction(base, backend string, rules []policy.Rule, dat
 	if _, err = rand.Read(nonce[:]); err != nil {
 		return status, err
 	}
-	d := Draft{base, policy.Snapshot{Format: 1, Revision: hex.EncodeToString(nonce[:]), Rules: rules, Backend: backend}, data}
+	snap.Revision = hex.EncodeToString(nonce[:])
+	d := Draft{base, snap, data}
 	if err = d.Config.Validate(); err != nil {
 		return status, err
 	}
@@ -185,7 +199,7 @@ func (c *Coordinator) ApplyAction(base, backend string, rules []policy.Rule, dat
 	if _, err = c.db.Exec("INSERT INTO meta(key,value) VALUES(?,?)", intentKey, string(b)); err != nil {
 		return status, err
 	}
-	request := firewall.Request{Op: "apply", Base: base, Config: &d.Config, Network: change}
+	request := firewall.Request{Op: "apply", Base: base, Config: &d.Config, Network: change, ZoneProof: zoneProof}
 	if action != nil {
 		request = firewall.Request{Op: "apply", Base: base, Next: d.Config.Revision, Action: action}
 	}

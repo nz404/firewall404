@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"firewall404/internal/firewall"
 	"firewall404/internal/identity"
 	"github.com/pquerna/otp/totp"
 )
@@ -41,6 +42,11 @@ func settings(tx *sql.Tx, a actor, now time.Time) (any, error) {
 	}
 	out := object{"sessions": sessions, "remaining": remaining}
 	if a.admin() {
+		targets, err := query(tx, "SELECT provider,status,updated FROM notification_targets ORDER BY provider")
+		if err != nil {
+			return nil, err
+		}
+		out["notifications"] = targets
 		users, err := query(tx, "SELECT id,username,role,totp_enabled FROM users ORDER BY username")
 		if err != nil {
 			return nil, err
@@ -77,11 +83,15 @@ func (s *Server) account(tx *sql.Tx, a actor, op string, q accountRequest, now t
 	var err error
 	switch op {
 	case "preferences":
-		if (q.Lang != "id" && q.Lang != "en") || (q.Theme != "light" && q.Theme != "dark") {
+		if (q.Lang != "id" && q.Lang != "en") || (q.Theme != "auto" && q.Theme != "light" && q.Theme != "dark") {
 			return out, bad("Tampilan tidak valid")
 		}
 		out.data = object{"lang": q.Lang, "theme": q.Theme}
-		err = one(tx.Exec("UPDATE users SET lang=?,theme=? WHERE id=?", q.Lang, q.Theme, a.ID))
+		if q.Theme == "auto" {
+			err = one(tx.Exec("UPDATE users SET lang=?,theme_auto=1 WHERE id=?", q.Lang, a.ID))
+		} else {
+			err = one(tx.Exec("UPDATE users SET lang=?,theme=?,theme_auto=0 WHERE id=?", q.Lang, q.Theme, a.ID))
+		}
 	case "logout", "sessions/revoke":
 		sid := a.SID
 		if op != "logout" && (json.Unmarshal(q.ID, &sid) != nil || len(sid) != 32) {
@@ -90,15 +100,23 @@ func (s *Server) account(tx *sql.Tx, a actor, op string, q accountRequest, now t
 		err = one(tx.Exec("DELETE FROM sessions WHERE id=? AND (user_id=? OR ?)", sid, a.ID, a.admin()))
 		out.signedOut = sid == a.SID
 	case "policy":
-		if q.Minutes < 5 || q.Minutes > 10080 || q.Attempts < 3 || q.Attempts > 20 || q.Retention < 0 || q.Retention > 3650 {
-			return out, bad("Kebijakan tidak valid")
+		st, e := s.fw.Call(firewall.Request{Op: "status"})
+		if e != nil {
+			return out, unavailable(e)
 		}
-		err = one(tx.Exec("UPDATE settings SET minutes=?,attempts=?,retention=? WHERE id=1", q.Minutes, q.Attempts, q.Retention))
-		if err == nil {
-			_, err = tx.Exec("UPDATE sessions SET expires=min(expires,created+?)", q.Minutes*60000)
+		var rev string
+		if err = tx.QueryRow("SELECT value FROM meta WHERE key='fw_revision'").Scan(&rev); err != nil {
+			return out, err
 		}
+		if st.Pending != "" || st.Revision != rev {
+			return out, fault{409, "Selesaikan perubahan terlebih dahulu"}
+		}
+		if err = baseline(tx, st); err != nil {
+			return out, err
+		}
+		err = (accessPolicy{q.Minutes, q.Attempts, q.Retention}).save(tx)
 		if err == nil {
-			_, err = tx.Exec(pruneAudit)
+			err = snapshot(tx, st, a.Name, op)
 		}
 		if err == nil {
 			var expires int64
@@ -114,7 +132,7 @@ func (s *Server) account(tx *sql.Tx, a actor, op string, q accountRequest, now t
 		if e != nil {
 			return out, e
 		}
-		err = one(tx.Exec("INSERT INTO users(username,pass_hash,role,lang) VALUES(?,?,?,'en') ON CONFLICT(username) DO NOTHING", q.Username, hash, q.Role))
+		err = one(tx.Exec("INSERT INTO users(username,pass_hash,role,lang,theme_auto) VALUES(?,?,?,'en',1) ON CONFLICT(username) DO NOTHING", q.Username, hash, q.Role))
 		out.detail = q.Username + " " + q.Role
 	case "password", "users/update":
 		id, action := a.ID, "reset"

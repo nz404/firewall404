@@ -7,7 +7,7 @@ export ARCH NFPM
 all: build
 
 tools:
-	GOBIN="$(CURDIR)/bin/tools" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.4
+	GOBIN="$(CURDIR)/bin/tools" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
 
 build:
 	@case "$$ARCH" in amd64|arm64) ;; *) echo 'ARCH must be amd64 or arm64' >&2; exit 1;; esac
@@ -23,11 +23,16 @@ bin/%: FORCE
 
 test:
 	sh deploy/packaging/version.sh
+	go mod tidy -diff
 	go mod verify
-	go test -count=1 ./...
+	bash -o pipefail -c 'go run ./deploy/packaging/notices -wireguard | cmp - docs/wireguard-notices.txt'
+	bash -o pipefail -c 'go test -v -count=1 ./... | bash test/scripts/require-pass.sh TestSecurity TestFactorReplay TestLimitsAndExpiry TestOrigins TestTransaction TestAtomicAndProtected TestTimeoutAndLateConfirmation TestScheduleAndRestart TestSetupExposure TestPanelExposure TestRequiredNotices'
 	go vet ./...
 	CGO_ENABLED=0 GOOS=linux GOARCH="$$ARCH" go vet ./...
 	bash -n deploy/activate.sh
+	bash -n deploy/modules.sh
+	bash test/packaging/activation.sh
+	bash -n deploy/safe.sh
 	bash -n install.sh
 	bash -n uninstall.sh
 	@for f in deploy/packaging/*.sh; do sh -n "$$f" || exit 1; done
@@ -36,4 +41,6 @@ test:
 	bash uninstall.sh --help >/dev/null
 
 packages: build
+	go mod verify
+	go run ./deploy/packaging/notices $(addprefix bin/,$(BINARIES)) > bin/THIRD-PARTY-NOTICES.txt
 	sh deploy/packaging/package.sh

@@ -1,6 +1,12 @@
 # Web panel
 
-The web service runs as firewall404 and embeds the UI. Rebuild the binary when changing assets. The first visit uses English and the light theme. A saved browser choice applies to sign-in. After login the account preference takes precedence. Saving language or theme requires no password and updates the current tab.
+The web service runs as firewall404 and embeds the UI. Rebuild the binary when changing assets.
+
+## Appearance
+
+The first visit uses English and follows the device's color scheme. The sign-in page remembers the last language and theme saved in this browser. After sign-in, the account preference takes precedence.
+
+Under **Settings > My account > Appearance**, select **Auto (follow system)**, **Light** or **Dark** and select **Save appearance**. Automatic mode responds to system changes immediately, without reloading the page or sending the device's color scheme to the server. Each device uses its own color scheme. New accounts default to automatic mode. Existing light and dark selections survive upgrades.
 
 ## Authentication
 

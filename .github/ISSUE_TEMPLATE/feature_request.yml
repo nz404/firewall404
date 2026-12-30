@@ -1,0 +1,38 @@
+name: Feature request
+description: Suggest an improvement to Firewall 404.
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue will be public.** For a suspected vulnerability, follow the [private reporting instructions](https://github.com/nz404/firewall404/security/policy). If the private form is unavailable, keep the details private.
+
+        Redact passwords, private keys, tokens, cookies, recovery codes and public IP addresses from text, logs and screenshots. Never upload a database, backup or environment file. Use example addresses such as `192.0.2.10` or `2001:db8::10`.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: Who is affected, what are they trying to do and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the workflow, expected outcome and any effects on existing installations.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Describe workarounds and their limitations. If none come to mind, say so.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public disclosure check
+      options:
+        - label: I reviewed the text and attachments for sensitive data and this is safe to post publicly.
+          required: true

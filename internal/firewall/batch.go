@@ -61,11 +61,11 @@ func inspect(raw []byte) (inventory, error) {
 					return nil, err
 				}
 			} else {
-				var id struct{ Family, Table string }
+				var id struct{ Family, Table, Name string }
 				if err := json.Unmarshal(b, &id); err != nil {
 					return nil, err
 				}
-				o.Family, o.Table = id.Family, id.Table
+				o.Family, o.Table, o.Name = id.Family, id.Table, id.Name
 			}
 			if !slices.Contains([]string{"ip", "ip6", "inet", "bridge", "arp", "netdev"}, o.Family) {
 				continue
@@ -147,11 +147,14 @@ func (inv inventory) native(family, table, mark string) (string, error) {
 			}
 			handle = e.Handle
 		case "chain":
-			known := false
+			known := table == identity.Table && overChain(e.Name) && e.Hook == "" && e.Comment == ""
 			for _, h := range hooks {
 				if e.Name == strings.ToLower(h.parent) && e.Type == h.table && e.Hook == e.Name && e.Policy == "accept" && e.Comment == "" {
 					known = true
 				}
+			}
+			if table == zoneTable && (e.Name != "input" && e.Name != "forward" || e.Prio == nil || *e.Prio != -5) {
+				return "", foreign(key)
 			}
 			if !known || found[e.Name] {
 				return "", foreign(key)
@@ -170,7 +173,8 @@ func (inv inventory) native(family, table, mark string) (string, error) {
 			return "", foreign(key)
 		}
 	}
-	if handle == 0 || !found["prerouting"] || !found["postrouting"] || !found["forward"] {
+	if handle == 0 || !found["forward"] || (table == zoneTable && !found["input"]) ||
+		(table != zoneTable && (!found["prerouting"] || !found["postrouting"])) {
 		return "", foreign(key)
 	}
 	for name := range found {
@@ -223,6 +227,12 @@ func (inv inventory) detach(family string, h hook, name, mark string, allowDetac
 	return lines.String(), nil
 }
 
+func (inv inventory) markedZones(family string) bool {
+	return slices.ContainsFunc(inv[family+" "+zoneTable], func(e entry) bool {
+		return e.kind == "rule" && e.Comment == identity.Marker
+	})
+}
+
 func (inv inventory) remove(family string, old bool) (string, error) {
 	table, mark := identity.Table, identity.Marker
 	if old {
@@ -234,6 +244,13 @@ func (inv inventory) remove(family string, old bool) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString(native)
+	if !old && inv.markedZones(family) {
+		zones, err := inv.native(family, zoneTable, mark)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(zones)
+	}
 	for i, h := range hooks {
 		names := []string{h.name}
 		if old {
@@ -247,6 +264,13 @@ func (inv inventory) remove(family string, old bool) (string, error) {
 			}
 			b.WriteString(s)
 		}
+	}
+	if !old {
+		helpers, err := inv.removeLimitChains(family)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(helpers)
 	}
 	return b.String(), nil
 }
@@ -293,7 +317,7 @@ func (inv inventory) resolve(mode string) string {
 	return "nft"
 }
 
-func build(inv inventory, s policy.Snapshot, ports []int, now int64, access ...panel.Config) (string, error) {
+func (mode logMode) build(inv inventory, s policy.Snapshot, ports []int, now int64, access ...panel.Config) (string, error) {
 	if err := s.Validate(); err != nil {
 		return "", err
 	}
@@ -332,13 +356,20 @@ func build(inv inventory, s policy.Snapshot, ports []int, now int64, access ...p
 			return "", err
 		}
 		b.WriteString(drop)
-		c := compile(s, f, ports, now, cfg)
+		c := mode.compile(s, f, ports, now, cfg)
+		if s.Zones != nil && s.Zones.Enabled {
+			if key := f + " " + zoneTable; len(inv[key]) != 0 && !inv.markedZones(f) {
+				return "", foreign(key)
+			}
+			mode.renderZones(&b, f, s.Zones, ports, cfg, inv.resolve(s.Backend) == "iptables", &c)
+		}
 		if c.empty() {
 			continue
 		}
 		if inv.resolve(s.Backend) == "nft" {
 			key := f + " " + identity.Table
 			fmt.Fprintf(&b, "create table %s\n", key)
+			mode.limitChains(&b, key, f, s, now)
 			for i, h := range hooks {
 				name := strings.ToLower(h.parent)
 				fmt.Fprintf(&b, "create chain %s %s { type %s hook %s priority %s; policy accept; }\n", key, name, h.table, name, h.priority)
@@ -346,6 +377,7 @@ func build(inv inventory, s policy.Snapshot, ports []int, now int64, access ...p
 				render(&b, key, name, c[i])
 			}
 		} else {
+			helpersCreated := false
 			for i, h := range hooks {
 				if len(c[i]) == 0 {
 					continue
@@ -354,6 +386,10 @@ func build(inv inventory, s policy.Snapshot, ports []int, now int64, access ...p
 					return "", err
 				}
 				key := f + " " + h.table
+				if h.table == "filter" && !helpersCreated {
+					mode.limitChains(&b, key, f, s, now)
+					helpersCreated = true
+				}
 				fmt.Fprintf(&b, "create chain %s %s\n", key, h.name)
 				render(&b, key, h.name, c[i])
 				fmt.Fprintf(&b, "add rule %s %s counter jump %s comment %q\n", key, h.parent, h.name, identity.Marker)

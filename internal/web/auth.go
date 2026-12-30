@@ -56,15 +56,44 @@ func Initialize(db *sql.DB) error {
 	} else if version != storage.Version {
 		return errors.New("versi database berbeda, jalankan migrasi offline")
 	}
+	// The v5 theme constraint only allows light and dark. Keep each user's
+	// manual choice and opt new accounts into system colors on creation.
+	var hasAutoTheme bool
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name='theme_auto')").Scan(&hasAutoTheme); err != nil {
+		return err
+	}
+	if !hasAutoTheme {
+		if _, err = tx.Exec("ALTER TABLE users ADD COLUMN theme_auto INTEGER NOT NULL DEFAULT 0 CHECK(theme_auto IN (0,1))"); err != nil {
+			return err
+		}
+	}
 	// Additive for existing v5 databases. Revocation cascades with the session.
 	if _, err = tx.Exec("CREATE TABLE IF NOT EXISTS reauth (sid TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, valid_until INTEGER NOT NULL)"); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("CREATE TABLE IF NOT EXISTS feed_attempts(key TEXT PRIMARY KEY,at INTEGER NOT NULL)"); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(notificationSchema); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(historySchema); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
+// AdminFactorsReady checks the current enrollment state without reading secrets.
+func AdminFactorsReady(db *sql.DB) bool {
+	var ready bool
+	err := db.QueryRow("SELECT count(*) > 0 AND min(totp_enabled) = 1 FROM users WHERE role='admin'").Scan(&ready)
+	return err == nil && ready
+}
+
 // SetPassword is a local account recovery operation. Keep role and factor.
-func SetPassword(db *sql.DB, name, p string) error {
+func SetPassword(db *sql.DB, name, p string) error   { return setPassword(db, name, p, false) }
+func ResetExisting(db *sql.DB, name, p string) error { return setPassword(db, name, p, true) }
+func setPassword(db *sql.DB, name, p string, existing bool) error {
 	if !username.MatchString(name) {
 		return bad("Nama pengguna tidak valid")
 	}
@@ -78,7 +107,14 @@ func SetPassword(db *sql.DB, name, p string) error {
 	}
 	defer tx.Rollback()
 	var id int64
-	err = tx.QueryRow("INSERT INTO users(username,pass_hash,role,lang) VALUES(?,?,'admin','en') ON CONFLICT(username) DO UPDATE SET pass_hash=excluded.pass_hash RETURNING id", name, hash).Scan(&id)
+	if existing {
+		err = tx.QueryRow("UPDATE users SET pass_hash=? WHERE username=? RETURNING id", hash, name).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("unknown account. No user created")
+		}
+	} else {
+		err = tx.QueryRow("INSERT INTO users(username,pass_hash,role,lang,theme_auto) VALUES(?,?,'admin','en',1) ON CONFLICT(username) DO UPDATE SET pass_hash=excluded.pass_hash RETURNING id", name, hash).Scan(&id)
+	}
 	if err != nil {
 		return err
 	}
@@ -111,7 +147,8 @@ func session(tx *sql.Tx, r *http.Request, ip string, now time.Time) (actor, erro
 	if err != nil || len(c.Value) != 64 {
 		return a, unauth
 	}
-	err = tx.QueryRow(`SELECT u.id,u.username,u.role,u.lang,u.theme,u.pass_hash,coalesce(u.totp_secret,''),u.totp_enabled,s.id,s.csrf,s.expires
+	err = tx.QueryRow(`SELECT u.id,u.username,u.role,u.lang,CASE WHEN u.theme_auto THEN 'auto' ELSE u.theme END,
+ u.pass_hash,coalesce(u.totp_secret,''),u.totp_enabled,s.id,s.csrf,s.expires
  FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.sid_hash=? AND s.expires>?`, digest(c.Value), now.UnixMilli()).Scan(&a.ID, &a.Name, &a.Role, &a.Lang, &a.Theme, &a.Hash, &a.Secret, &a.TOTP, &a.SID, &a.CSRF, &a.Expires)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && len(a.CSRF) < 32 {
 		return a, unauth
@@ -146,6 +183,12 @@ func (t throttle) fail(tx *sql.Tx, a actor, scope string, result error) error {
   expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END`, key, t.now+900000, t.now, t.now)
 		if err != nil {
 			return err
+		}
+	}
+	if scope == "login" {
+		var crossed bool
+		if tx.QueryRow("SELECT EXISTS(SELECT 1 FROM login_limits WHERE key IN (?,?) AND count=3)", t.keys[0], t.keys[1]).Scan(&crossed) == nil && crossed {
+			queueNotification(tx, "login", t.now/1000)
 		}
 	}
 	if err := a.audit(tx, scope+".failed", ""); err != nil {

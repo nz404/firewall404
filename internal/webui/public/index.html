@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Firewall 404</title>
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/app.css" />
   </head>
   <body>
@@ -168,6 +169,10 @@
             <h1>Firewall 404</h1>
           </div>
           <nav>
+            <button id="dashBtn">
+              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 3v18h18M6 15l5-6 4 3 6-8" /></svg>
+              Dasbor
+            </button>
             <button id="home">
               <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" /></svg>
               Firewall
@@ -201,6 +206,7 @@
       </header>
       <div class="wrap workspace">
         <p class="status" id="publicWarning" role="alert" hidden>Allowlist terbuka. Batasi akses panel dan aktifkan 2FA.</p>
+        <p class="status" id="safeWarning" role="alert" hidden></p>
         <aside id="pending" role="alert" hidden>
           <div>
             <strong id="countdown"></strong>
@@ -209,6 +215,60 @@
           <button data-admin id="revert" class="danger">Batalkan sekarang</button>
           <button data-admin id="confirm" class="primary">Pertahankan</button>
         </aside>
+        <section id="dashboard" hidden>
+          <div class="pageHead">
+            <h2>Dasbor</h2>
+            <small id="dashTime" role="status"></small>
+          </div>
+          <div id="dashMetrics">
+            <div class="panel">
+              <small>CPU</small><strong id="cpuValue">—</strong>
+              <progress id="cpuBar" max="100" aria-label="CPU" hidden></progress>
+            </div>
+            <div class="panel">
+              <small>RAM</small><strong id="ramValue">—</strong>
+              <progress id="ramBar" max="100" aria-label="RAM" hidden></progress>
+              <small id="ramSize"></small>
+            </div>
+            <div class="panel">
+              <small>Disk /</small><strong id="diskValue">—</strong>
+              <progress id="diskBar" max="100" aria-label="Disk /" hidden></progress>
+              <small id="diskSize"></small>
+            </div>
+            <div class="panel"><small>Uptime</small><strong id="uptimeValue">—</strong><small id="uptimeSince"></small></div>
+          </div>
+          <div id="dashMiddle">
+            <div class="panel">
+              <div class="dashHead">
+                <h3>Trafik interface</h3>
+                <select id="dashLink" aria-label="Interface"></select>
+              </div>
+              <div id="dashLegend">
+                <span>RX <b id="rxRate">—</b></span>
+                <span>TX <b id="txRate">—</b></span>
+              </div>
+              <svg id="dashChart" role="img" aria-label="Trafik interface"></svg>
+              <small id="dashNote"></small>
+            </div>
+            <div class="panel">
+              <h3>Status layanan</h3>
+              <div id="dashServices"></div>
+            </div>
+          </div>
+          <div class="panel" id="dashConnections" data-admin hidden>
+            <div class="dashHead">
+              <h3>Koneksi aktif</h3>
+              <input type="search" id="flowFilter" placeholder="Cari IP, port, protokol, status" aria-label="Filter koneksi" />
+            </div>
+            <small id="flowStatus"></small>
+            <div class="flowScroll">
+              <table>
+                <thead><tr><th>Protokol</th><th>Sumber</th><th>Tujuan</th><th>Status</th><th>Sisa waktu</th></tr></thead>
+                <tbody id="flowRows"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
         <section id="rulesView">
           <div class="pageHead">
             <h2>Aturan firewall</h2>
@@ -226,11 +286,11 @@
                 <div class="menu">
                   <button id="backup">
                     <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M4 16v4h16v-4M12 3v12l5-5m-5 5-5-5" /></svg>
-                    Unduh backup
+                    Unduh JSON tanpa enkripsi
                   </button>
                   <label>
                     <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M4 16v4h16v-4M12 15V3l5 5m-5-5-5 5" /></svg>
-                    Pulihkan backup
+                    Pulihkan dari JSON
                     <input type="file" id="restore" accept=".json" />
                   </label>
                 </div>
@@ -280,6 +340,60 @@
             </div>
           </div>
           <p id="info" class="status" hidden></p>
+          <details id="historyPanel" data-admin hidden>
+            <summary>Riwayat konfigurasi dan backup</summary>
+            <div class="historyTools">
+              <label>Dari versi<select id="historyFrom"></select></label>
+              <label>Ke versi<select id="historyTo"></select></label>
+              <button id="compareHistory">Bandingkan</button>
+              <button id="previewHistory">Tinjau pemulihan versi tujuan</button>
+            </div>
+            <pre id="historyDiff" hidden></pre>
+            <h3>Backup terenkripsi</h3>
+            <p>Simpan kunci privat di luar server. Dekripsi file dengan age sebelum mengimpor JSON.</p>
+            <form id="backupPlan" class="historyTools">
+              <label>Kunci publik age<input id="ageRecipient" placeholder="age1…" autocomplete="off" /></label>
+              <label>Jam UTC<input id="backupHour" type="number" min="0" max="23" required /></label>
+              <label><input type="checkbox" id="backupEnabled" /> Setiap hari</label>
+              <button>Simpan jadwal</button>
+            </form>
+            <p id="backupStatus" role="status"></p>
+            <div class="historyTools">
+              <button id="runBackup">Backup sekarang</button>
+              <select id="backupFiles" aria-label="Backup terenkripsi"></select>
+              <button id="downloadAge">Unduh file age</button>
+            </div>
+          </details>
+          <details id="packetPanel" data-admin hidden>
+            <summary>
+              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5" /></svg>
+              Log langsung
+            </summary>
+            <div class="packetTools">
+              <input id="packetFind" type="search" placeholder="IP, port, interface, rule" aria-label="Filter log" />
+              <select id="packetVerdict" aria-label="Aksi">
+                <option value="">Semua aksi</option>
+                <option value="accept">Diterima</option>
+                <option value="block">Diblokir</option>
+                <option value="nat">NAT</option>
+              </select>
+              <select id="packetProto" aria-label="Protokol">
+                <option value="">Semua protokol</option>
+                <option value="tcp">TCP</option>
+                <option value="udp">UDP</option>
+                <option value="icmp">ICMP / ICMPv6</option>
+              </select>
+              <button type="button" id="packetPause">Jeda</button>
+            </div>
+            <small id="packetHelp"></small>
+            <div id="packetScroll">
+              <table>
+                <thead><tr><th>Waktu</th><th>Aksi</th><th>Rule</th><th>Protokol</th><th>Sumber</th><th>Tujuan</th><th>Interface</th><th></th></tr></thead>
+                <tbody id="packetRows"></tbody>
+              </table>
+            </div>
+            <p id="packetStatus"></p>
+          </details>
           <details id="conflict" hidden>
             <summary id="conflictSummary"></summary>
             <pre id="warnings"></pre>
@@ -362,7 +476,7 @@
                 <option value="tcp">TCP</option>
                 <option value="udp">UDP</option>
                 <option value="both">TCP+UDP</option>
-                <option value="all">Semua (SNAT/Masq)</option>
+                <option value="all">Semua protokol</option>
               </select>
             </label>
             <label>
@@ -430,8 +544,12 @@
               <input name="expires" type="datetime-local" step="1" />
             </label>
             <label>
-              <input name="logging" type="checkbox" />
-              Log kernel
+              Log paket
+              <select name="logging">
+                <option value="0">Tanpa log</option>
+                <option value="2">Log langsung</option>
+                <option value="1">Log langsung dan kernel</option>
+              </select>
             </label>
             <label>
               Catatan
@@ -524,8 +642,28 @@
             <button data-view="Links">Interface</button>
             <button data-view="Addresses">Address</button>
             <button data-view="Routes">Route</button>
+            <button data-view="Zones">Zona</button>
+            <button data-admin hidden data-view="Services">DHCP &amp; DNS</button>
+            <button data-admin hidden data-view="HA">HA</button>
+            <button data-admin hidden data-view="Routing">BGP / OSPF</button>
+            <button data-admin hidden data-view="Inspection">IDS / IPS</button>
+            <button data-admin hidden data-view="Shaping">CAKE</button>
+            <button data-admin hidden data-view="MultiWAN">Multi-WAN</button>
+            <button data-admin hidden data-view="GeoIP">GeoIP</button>
+            <button data-admin hidden data-view="WireGuard">WireGuard</button>
+            <button data-admin hidden data-view="Protection">Proteksi</button>
           </nav>
-          <section class="panel netPanel">
+          <section class="panel netPanel" id="haPanel" hidden></section>
+          <section class="panel netPanel" id="routingPanel" hidden></section>
+          <section class="panel netPanel" id="inspectionPanel" hidden></section>
+          <section class="panel netPanel" id="shapePanel" hidden></section>
+          <section class="panel netPanel" id="wanPanel" hidden></section>
+          <section class="panel netPanel" id="geoPanel" hidden></section>
+          <section class="panel netPanel" id="wgPanel" hidden></section>
+          <section class="panel netPanel" id="protectionPanel" hidden></section>
+          <section class="panel netPanel" id="servicePanel" hidden></section>
+          <section class="panel netPanel" id="zonePanel" hidden></section>
+          <section class="panel netPanel" id="inventoryPanel">
             <small id="managers"></small>
             <label data-admin><input type="checkbox" id="override" />Kelola objek eksternal untuk perubahan ini</label>
             <p class="status" id="overrideWarning" hidden>Pengelola lain dapat membatalkan perubahan ini. Koneksi SSH dan panel bisa terputus. Siapkan akses console.</p>
@@ -608,6 +746,10 @@
                 <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M9 5h12M9 12h12M9 19h12M3 5l1 1 2-2m-3 8 1 1 2-2m-3 8 1 1 2-2" /></svg>
                 Kebijakan
               </button>
+              <button data-admin data-pane="notifications">
+                <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 16h14l-2-4V9a5 5 0 0 0-10 0v3zM10 19a2 2 0 0 0 4 0" /></svg>
+                Notifikasi
+              </button>
               <button data-pane="network">
                 <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4" /></svg>
                 Jaringan
@@ -627,6 +769,7 @@
                   <label>
                     Tema
                     <select name="theme">
+                      <option value="auto">Otomatis (ikuti sistem)</option>
                       <option value="light">Terang</option>
                       <option value="dark">Gelap</option>
                     </select>
@@ -720,6 +863,7 @@
                   <button class="primary">Simpan kebijakan</button>
                 </form>
               </section>
+              <section id="notifications" hidden></section>
               <section id="network" hidden>
                 <h3>Jaringan</h3>
                 <div id="netStatus" class="status"></div>
@@ -754,10 +898,12 @@
           </div>
         </section>
       </div>
+      <small id="geoCredit" hidden><a href="https://db-ip.com/" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></small>
     </main>
     <dialog id="netReview">
       <h2>Tinjau perubahan</h2>
       <p>Uji koneksi baru. Tanpa konfirmasi dalam 120 detik, perubahan dibatalkan.</p>
+      <small id="geoReviewCredit" hidden><a href="https://db-ip.com/" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></small>
       <pre id="netPreview"></pre>
       <form method="dialog" class="actions">
         <button value="cancel">Batal</button>
@@ -791,5 +937,18 @@
     <script src="/app.js"></script>
     <script src="/linux.js"></script>
     <script src="/network.js"></script>
+    <script src="/zones.js"></script>
+    <script src="/packets.js"></script>
+    <script src="/dashboard.js"></script>
+    <script src="/services.js"></script>
+    <script src="/history.js"></script>
+    <script src="/ha.js"></script>
+    <script src="/routing.js"></script>
+    <script src="/inspection.js"></script>
+    <script src="/shaping.js"></script>
+    <script src="/multiwan.js"></script>
+    <script src="/geo.js"></script>
+    <script src="/wireguard.js"></script>
+    <script src="/protection.js"></script>
   </body>
 </html>

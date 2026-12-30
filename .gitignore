@@ -1,16 +1,16 @@
 # Build dan pengujian lokal
 /bin/
 /dist/
+/site/
+/firewall404
+/firewall404d
 /firewall404ctl
+/firewall404-migrate
+/firewall404-witness
 *.deb
 *.rpm
 *.test
-/firewall404-migrate
-/firewall404
-/firewall404d
 *.exe
-/test/
-*_test.go
 coverage/
 coverage.out
 *.log
@@ -24,7 +24,7 @@ coverage.out
 !*.env.example
 .envrc
 .envrc.*
-secrets/
+/secrets/
 *.secret
 *.secrets
 *.token
@@ -41,7 +41,10 @@ secrets.json
 *.age
 *.crt
 *.der
+wireguard.keys
 id_rsa
+id_dsa
+id_ecdsa
 id_ed25519
 
 # SQLite, jurnal dan backup rule
@@ -61,8 +64,8 @@ rules-*.json
 *.bak
 *.backup
 *.dump
-backup/
-backups/
+/backup/
+/backups/
 /snapshot/
 /staging/
 firewall404-backup*.json

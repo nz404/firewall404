@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"firewall404/internal/identity"
+	"firewall404/internal/packetlog"
 	"firewall404/internal/panel"
 	"firewall404/internal/policy"
 )
@@ -53,9 +54,11 @@ func runProgram(binary, input string, args ...string) ([]byte, error) {
 }
 
 type Kernel struct {
-	Panel panel.Config
-	Ports []int
-	Run   func(string, ...string) ([]byte, error)
+	guard   *protection
+	Packets *packetlog.Feed
+	Panel   panel.Config
+	Ports   []int
+	Run     func(string, ...string) ([]byte, error)
 }
 
 func NewKernel(ports []int) *Kernel { return &Kernel{Ports: ports, Run: nft} }
@@ -79,11 +82,46 @@ func (k *Kernel) read() (inventory, error) {
 	return inv, err
 }
 func (k *Kernel) Install(s policy.Snapshot, now int64, preview bool) (string, error) {
+	return k.installBatch(s, now, preview, false)
+}
+
+type batchResultUnknown struct{ error }
+
+// Console transitions switch the IPS hook in the same transaction as
+// the managed filter, NAT, zone, IP, country and WAN policies.
+func (k *Kernel) installBatch(s policy.Snapshot, now int64, preview, withIPS bool) (string, error) {
 	inv, err := k.read()
 	if err != nil {
 		return "", err
 	}
-	script, err := build(inv, s, k.Ports, now, k.Panel)
+	if k.guard != nil && !preview {
+		k.guard.load(s.Zones.Guard())
+	}
+	mode := k.logging()
+	build := func(v inventory) (string, error) {
+		main, err := mode.build(v, s, k.Ports, now, k.Panel)
+		if err != nil {
+			return "", err
+		}
+		guard, err := k.guardScript(v, s.Zones)
+		if err != nil {
+			return "", err
+		}
+		geo, err := k.geoScript(v, s.Zones)
+		if err != nil {
+			return "", err
+		}
+		wan, err := wanScript(v, s.Zones)
+		if err != nil {
+			return "", err
+		}
+		var ips string
+		if withIPS {
+			ips, err = sensorScript(v, s.Zones.IDS())
+		}
+		return main + guard + geo + wan + ips, err
+	}
+	script, err := build(inv)
 	if err != nil || script == "" {
 		return "", err
 	}
@@ -91,14 +129,14 @@ func (k *Kernel) Install(s policy.Snapshot, now int64, preview bool) (string, er
 		return "", err
 	}
 	if preview {
-		return script, nil
+		return geoPreview(script, s.Zones.Geo()), nil
 	}
 	// Refuse stale handles if another manager changed our objects during validation.
 	current, err := k.read()
 	if err != nil {
 		return "", err
 	}
-	again, err := build(current, s, k.Ports, now, k.Panel)
+	again, err := build(current)
 	if err != nil {
 		return "", err
 	}
@@ -106,6 +144,12 @@ func (k *Kernel) Install(s policy.Snapshot, now int64, preview bool) (string, er
 		return "", errors.New("firewall berubah selama pemeriksaan")
 	}
 	_, err = k.Run(script, "-f", "-")
+	if err != nil && withIPS {
+		return "", batchResultUnknown{err}
+	}
+	if err == nil {
+		k.collectProtection(current)
+	}
 	return "", err
 }
 func (k *Kernel) Counters() (map[int64]Counter, error) {

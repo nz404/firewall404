@@ -1,0 +1,93 @@
+name: Bug report
+description: Report a reproducible problem with Firewall 404.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue will be public.** For a suspected vulnerability, follow the [private reporting instructions](https://github.com/nz404/firewall404/security/policy). If the private form is unavailable, keep the details private.
+
+        Redact passwords, private keys, tokens, cookies, recovery codes and public IP addresses from text, logs and screenshots. Never upload a database, backup or environment file. Use example addresses such as `192.0.2.10` or `2001:db8::10`.
+  - type: input
+    id: version
+    attributes:
+      label: Firewall 404 version
+      description: Include the package revision or the exact commit for a source build.
+      placeholder: "2.0.2-1"
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Linux distribution and version
+      placeholder: Debian 13
+    validations:
+      required: true
+  - type: input
+    id: architecture
+    attributes:
+      label: CPU architecture
+      description: Use the output of `uname -m`.
+      placeholder: x86_64 or aarch64
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation method
+      options:
+        - install.sh (release package)
+        - Manual DEB installation
+        - Manual RPM installation
+        - Source build (including install.sh --source)
+        - Other or unknown (explain in the steps)
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Firewall backend
+      options:
+        - nftables
+        - iptables-nft
+        - Automatic selection
+        - Other or unknown
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the initial state, access mode, actions and whether the issue followed an upgrade.
+      placeholder: |
+        1. Start with ...
+        2. Open ...
+        3. Apply ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include any error message and whether rollback restored access.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs
+      description: Paste only relevant lines from firewall404 or firewall404d with timestamps. Leave blank if you cannot safely share them.
+      render: text
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public disclosure check
+      options:
+        - label: I reviewed the text and attachments for sensitive data and this is safe to post publicly.
+          required: true

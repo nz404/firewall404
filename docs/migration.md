@@ -1,6 +1,6 @@
 # Offline legacy migration
 
-Use these steps only for a pre-Go installation with a source schema through version 4. For Go 2.0.1 follow [upgrade and recovery](deploy.md#upgrade-and-recovery). Test migration on a disposable clone before cutover.
+Use these steps only for a pre-Go installation with a source schema through version 4. For Go 2.0.1 and 2.0.2 follow [upgrade and recovery](deploy.md#upgrade-and-recovery). Test migration on a disposable clone before cutover.
 
 ## Inspect and snapshot
 

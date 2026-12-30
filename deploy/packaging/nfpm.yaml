@@ -10,6 +10,7 @@ description: Firewall 404 IPv4 and IPv6 firewall and NAT web panel for Linux
 license: MIT
 homepage: https://github.com/nz404/firewall404
 scripts:
+  preinstall: bin/preinstall.sh
   postinstall: deploy/packaging/postinstall.sh
   preremove: deploy/packaging/preremove.sh
   postremove: deploy/packaging/postremove.sh
@@ -20,16 +21,48 @@ overrides:
       - bash
       - nftables
       - iptables
+      - iproute2
       - util-linux
+      - coreutils
+      - grep
+      - sed
   rpm:
     depends:
       - systemd
       - bash
       - nftables
       - util-linux
-    recommends:
+      - coreutils
+      - grep
+      - sed
       - iptables-nft
+      - iproute
+      - gawk
 contents:
+  - src: bin/preinstall.sh
+    dst: /usr/lib/firewall404/preflight.sh
+    file_info:
+      mode: 0644
+  - src: deploy/modules.sh
+    dst: /usr/lib/firewall404/modules.sh
+    file_info:
+      mode: 0644
+  - src: deploy/apparmor/frr-local
+    dst: /usr/lib/firewall404/frr-local
+    file_info:
+      mode: 0644
+  - src: bin/BUILD-COMMIT
+    dst: /usr/lib/firewall404/BUILD-COMMIT
+    file_info:
+      mode: 0644
+  - src: uninstall.sh
+    dst: /usr/sbin/firewall404-uninstall
+    file_info:
+      mode: 0755
+  - src: deploy/safe.sh
+    dst: /usr/sbin/firewall404-safe
+    file_info:
+      mode: 0755
   - src: deploy/activate.sh
     dst: /usr/sbin/firewall404-activate
     file_info:
@@ -71,8 +104,26 @@ contents:
     type: config|noreplace
     file_info:
       mode: 0600
+  - src: bin/THIRD-PARTY-NOTICES.txt
+    dst: /usr/share/doc/firewall404/THIRD-PARTY-NOTICES.txt
+    file_info:
+      mode: 0644
   - src: LICENSE
     dst: /usr/share/doc/firewall404/LICENSE
+    file_info:
+      mode: 0644
+  - src: README.md
+    dst: /usr/share/doc/firewall404/README.md
+    file_info:
+      mode: 0644
+  - src: docs/repositories.md
+    dst: /usr/share/doc/firewall404/repositories.md
+  - src: docs/release.md
+    dst: /usr/share/doc/firewall404/release.md
+    file_info:
+      mode: 0644
+  - src: docs/installation.md
+    dst: /usr/share/doc/firewall404/installation.md
     file_info:
       mode: 0644
   - src: docs/deploy.md
@@ -93,6 +144,14 @@ contents:
       mode: 0644
   - src: docs/vm.md
     dst: /usr/share/doc/firewall404/vm.md
+    file_info:
+      mode: 0644
+  - src: docs/wireguard.md
+    dst: /usr/share/doc/firewall404/wireguard.md
+    file_info:
+      mode: 0644
+  - src: docs/wireguard-notices.txt
+    dst: /usr/share/doc/firewall404/wireguard-licenses.txt
     file_info:
       mode: 0644
   - src: docs/web.md

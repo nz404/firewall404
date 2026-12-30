@@ -44,7 +44,7 @@ func ifMatch(kind, name string) string {
 }
 
 // Call only after Snapshot.Validate. No raw expressions are accepted by RPC.
-func compile(s policy.Snapshot, family string, ports []int, ms int64, access ...panel.Config) chains {
+func (mode logMode) compile(s policy.Snapshot, family string, ports []int, ms int64, access ...panel.Config) chains {
 	var result chains
 	var derived []line
 	v6 := family == "ip6"
@@ -111,14 +111,25 @@ func compile(s policy.Snapshot, family string, ports []int, ms int64, access ...
 						}
 					}
 					add := func(expr string, id int64) { result[idx] = append(result[idx], line{match + expr, id}) }
-					if r.Logging == 1 {
+					if r.Logging == policy.LogKernelAndLive {
 						add(fmt.Sprintf("limit rate 5/second log prefix \"FW404-%d \"", r.ID), 0)
 					}
+					over := "drop"
+					if r.Logging != policy.LogOff && mode.live && (r.Connections > 0 || r.Rate > 0) {
+						over = "goto " + overName(r.ID)
+					}
 					if r.Connections > 0 {
-						add(fmt.Sprintf("ct state new ct count over %d counter drop", r.Connections), r.ID)
+						add(fmt.Sprintf("ct state new ct count over %d counter %s", r.Connections, over), r.ID)
 					}
 					if r.Rate > 0 {
-						add(fmt.Sprintf("limit rate over %d/second burst %d packets counter drop", r.Rate, r.Rate), r.ID)
+						add(fmt.Sprintf("limit rate over %d/second burst %d packets counter %s", r.Rate, r.Rate, over), r.ID)
+					}
+					if r.Logging != policy.LogOff && mode.live {
+						action := r.Action
+						if r.Type != "filter" {
+							action = r.Type
+						}
+						add(liveLog(strconv.FormatInt(r.ID, 10), action), 0)
 					}
 					add("counter "+verdict, r.ID)
 				}
@@ -130,51 +141,74 @@ func compile(s policy.Snapshot, family string, ports []int, ms int64, access ...
 	if len(access) > 0 {
 		cfg = access[0]
 	}
+	zoned := s.Zones != nil && s.Zones.Enabled
 	for i, body := range result {
 		if len(body) == 0 && !(i == 3 && cfg.Port != 0) {
 			continue
 		}
-		var guard []line
-		// Check the panel before established connections and before loopback.
-		if i == 3 && cfg.Port != 0 && (cfg.Host.IsUnspecified() || cfg.Host.Is6() == v6) {
-			match := "tcp dport " + strconv.Itoa(cfg.Port) + " "
-			if !cfg.Host.IsUnspecified() {
-				match = family + " daddr " + cfg.Host.String() + " " + match
-			}
-			sources := cfg.Allow
-			if cfg.Proxy.IsValid() {
-				sources = cfg.Proxy.String()
-			}
-			list, _ := panel.Parse(sources)
-			for _, p := range list {
-				if p.Addr().Is6() == v6 {
-					guard = append(guard, line{match + family + " saddr " + p.String() + " accept", 0})
-				}
-			}
-			guard = append(guard, line{match + "drop", 0})
-		}
-		if i == 2 || i == 3 {
-			guard = append(guard, line{"ct state established,related accept", 0})
-			if v6 {
-				guard = append(guard, line{"meta l4proto ipv6-icmp accept", 0})
-			}
-		}
-		if i == 3 {
-			guard = append(guard, line{`iifname "lo" accept`, 0})
-		}
-		if i == 0 || i == 3 {
-			action := "accept"
-			if i == 0 {
-				action = "return"
-			}
-			for _, p := range ports {
-				if i == 3 && p == cfg.Port {
-					continue
-				}
-				guard = append(guard, line{"tcp dport " + strconv.Itoa(p) + " " + action, 0})
-			}
-		}
-		result[i] = append(guard, body...)
+		result[i] = append(guards(i, family, ports, cfg, zoned, false), body...)
 	}
 	return result
+}
+
+func guards(i int, family string, ports []int, cfg panel.Config, zoned, zoneHook bool) []line {
+	v6 := family == "ip6"
+	var guard []line
+	// Check the panel before established connections and before loopback.
+	if i == 3 && cfg.Port != 0 && (cfg.Host.IsUnspecified() || cfg.Host.Is6() == v6) {
+		match := "tcp dport " + strconv.Itoa(cfg.Port) + " "
+		if !cfg.Host.IsUnspecified() {
+			match = family + " daddr " + cfg.Host.String() + " " + match
+		}
+		sources := cfg.Allow
+		if cfg.Proxy.IsValid() {
+			sources = cfg.Proxy.String()
+		}
+		list, _ := panel.Parse(sources)
+		for _, p := range list {
+			if p.Addr().Is6() == v6 {
+				guard = append(guard, line{match + family + " saddr " + p.String() + " accept", 0})
+			}
+		}
+		guard = append(guard, line{match + "drop", 0})
+	}
+	if i == 2 || i == 3 {
+		guard = append(guard, line{"ct state established,related accept", 0})
+		if v6 && zoneHook {
+			// ICMP errors, multicast listener discovery and IPv6 neighbor/router discovery.
+			guard = append(guard, line{"icmpv6 type { 1, 2, 3, 4 } accept", 0})
+			if i == 3 {
+				guard = append(guard, line{"icmpv6 type { 130, 131, 132, 133, 134, 135, 136, 143 } accept", 0})
+			}
+		} else if v6 {
+			guard = append(guard, line{"meta l4proto ipv6-icmp accept", 0})
+		}
+	}
+	if i == 3 {
+		guard = append(guard, line{`iifname "lo" accept`, 0})
+	}
+	if i == 0 || i == 3 {
+		action := "accept"
+		if i == 0 {
+			action = "return"
+		}
+		for _, p := range ports {
+			if i == 3 && p == cfg.Port {
+				continue
+			}
+			guard = append(guard, line{"tcp dport " + strconv.Itoa(p) + " " + action, 0})
+		}
+	}
+	if zoned && (i == 0 || i == 3) {
+		match := "udp sport 67 udp dport 68 "
+		if v6 {
+			match = "udp sport 547 udp dport 546 "
+		}
+		action := "accept"
+		if i == 0 {
+			action = "return"
+		}
+		guard = append(guard, line{match + action, 0})
+	}
+	return guard
 }

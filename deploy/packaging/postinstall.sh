@@ -21,4 +21,4 @@ fi
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
 fi
-echo 'Firewall 404: follow /usr/share/doc/firewall404/deploy.md to initialize or restart.'
+echo 'Firewall 404 installed. Run sudo firewall404-activate for first setup or sudo firewall404-activate --modules to add optional software.'

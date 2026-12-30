@@ -1,8 +1,154 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [beta]
+    tags-ignore: ['v*']
+  pull_request:
+  workflow_call:
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
+  installer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: 'debian:13', format: deb}
+          - {image: 'ubuntu:24.04', format: deb}
+          - {image: 'quay.io/rockylinux/rockylinux:9', format: rpm}
+          - {image: 'almalinux:9', format: rpm}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Install native packages and verify inactive distribution units
+        env:
+          IMAGE: ${{ matrix.image }}
+          FORMAT: ${{ matrix.format }}
+        run: |
+          make tools
+          make packages NFPM="$PWD/bin/tools/nfpm"
+          shellcheck -x test/packaging/activation.sh
+          shellcheck test/packaging/distro.sh deploy/modules.sh
+          docker build --pull -t fw404-init - <<EOF
+          FROM $IMAGE
+          RUN if test -x /usr/bin/apt-get; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd dbus ca-certificates; else dnf install -y systemd dbus ca-certificates; fi
+          EOF
+          # PID 1, cgroups and nftables run inside a disposable hosted VM.
+          # No workspace, host filesystem or Docker socket mounts.
+          trap 'docker rm -f fw404-init >/dev/null' EXIT
+          docker run -d --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp \
+            -e container=docker --name fw404-init fw404-init /usr/lib/systemd/systemd
+          for i in {1..60}; do
+            if docker exec fw404-init systemctl show --value -p Version >/dev/null; then break; fi
+            sleep 1
+          done
+          docker exec fw404-init systemctl show --value -p Version
+          # Stage both inputs on the container filesystem, outside the /tmp tmpfs.
+          dir=/opt/firewall404-ci
+          docker exec fw404-init mkdir -p "$dir"
+          docker cp dist/*."$FORMAT" "fw404-init:$dir/firewall404.$FORMAT"
+          docker cp test/packaging/distro.sh "fw404-init:$dir/check.sh"
+          docker exec fw404-init bash "$dir/check.sh" "$FORMAT" "$(git rev-parse HEAD)"
+  repositories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Verify APT and DNF repositories with a disposable key
+        run: |
+          shellcheck deploy/repository/build.sh test/packaging/repository.sh test/scripts/require-pass.sh
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils gnupg rpm createrepo-c dnf libarchive-tools
+          make tools
+          for arch in amd64 arm64; do
+            make packages ARCH="$arch" NFPM="$PWD/bin/tools/nfpm"
+          done
+          bash test/packaging/repository.sh
+  ha:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Verify safe mode traffic, state replication and HA failover
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nftables iptables iproute2 util-linux keepalived conntrackd conntrack
+          sudo systemctl stop keepalived.service conntrackd.service
+          sudo modprobe wireguard
+          go test -c -o "$RUNNER_TEMP/ha.test" ./internal/firewall
+          sudo unshare --net env FIREWALL404_SAFE_NS=yes "$RUNNER_TEMP/ha.test" -test.run '^TestSafeTraffic$' -test.v -test.timeout 90s | bash test/scripts/require-pass.sh TestSafeTraffic
+          sudo unshare --net env FIREWALL404_HA_NS=yes "$RUNNER_TEMP/ha.test" -test.run '^TestHATraffic$' -test.v -test.timeout 180s | bash test/scripts/require-pass.sh TestHATraffic
+  routing:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Check BGP filters, OSPF and forwarded traffic between three namespaces
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nftables iproute2 util-linux frr apparmor
+          # The disposable runner has just installed a default FRR instance.
+          sudo systemctl stop frr.service
+          # Extend the FRR profiles only on this disposable runner.
+          if sudo grep -qx Y /sys/module/apparmor/parameters/enabled; then
+            sudo mkdir -p /etc/apparmor.d/local
+            for daemon in bgpd ospfd; do
+              sudo tee -a "/etc/apparmor.d/local/$daemon" < deploy/apparmor/frr-local > /dev/null
+              sudo apparmor_parser -r "/etc/apparmor.d/$daemon"
+            done
+          fi
+          go test -c -o "$RUNNER_TEMP/frr.test" ./internal/firewall
+          shellcheck test/scripts/frr-traffic.sh
+          sudo sh test/scripts/frr-traffic.sh "$RUNNER_TEMP/frr.test" | bash test/scripts/require-pass.sh TestFRRTraffic
+  inspection:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Exercise the optional Suricata module in an empty network namespace
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nftables iproute2 util-linux suricata
+          getent group suricata || sudo groupadd --system suricata
+          id suricata || sudo useradd --system -g suricata -s /usr/sbin/nologin suricata
+          sudo modprobe nfnetlink_queue
+          sudo modprobe nft_queue
+          go test -c -o "$RUNNER_TEMP/ids.test" ./test/integration
+          sudo unshare --net env FIREWALL404_IDS_NS=yes "$RUNNER_TEMP/ids.test" -test.run '^TestInspectionTraffic$' -test.v -test.timeout 180s | bash test/scripts/require-pass.sh TestInspectionTraffic
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -15,7 +161,22 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
       - run: make test
-      - run: shellcheck install.sh uninstall.sh deploy/activate.sh deploy/packaging/*.sh
+      - name: Exercise CAKE, Multi-WAN, GeoIP, WireGuard, DHCP, DNS, zones, live logs and conntrack with IPv4 and IPv6 traffic
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nftables iproute2 util-linux dnsmasq-base
+          go test -c -o "$RUNNER_TEMP/zones.test" ./test/integration
+          for module in ifb sch_cake sch_ingress cls_matchall act_mirred; do sudo modprobe "$module"; done
+          sudo unshare --net env FIREWALL404_CAKE_NS=yes "$RUNNER_TEMP/zones.test" -test.run '^TestCAKETraffic$' -test.v -test.timeout 90s | bash test/scripts/require-pass.sh TestCAKETraffic
+          sudo unshare --net env FIREWALL404_WAN_NS=yes "$RUNNER_TEMP/zones.test" -test.run '^TestMultiWANTraffic$' -test.v -test.timeout 180s | bash test/scripts/require-pass.sh TestMultiWANTraffic
+          sudo unshare --net env FIREWALL404_GEO_NS=yes "$RUNNER_TEMP/zones.test" -test.run '^TestGeoTraffic$' -test.v -test.timeout 180s | bash test/scripts/require-pass.sh TestGeoTraffic
+          sudo modprobe wireguard
+          sudo unshare --net env FIREWALL404_WG_NS=yes "$RUNNER_TEMP/zones.test" -test.run '^TestWireGuardTraffic$' -test.v -test.timeout 180s | bash test/scripts/require-pass.sh TestWireGuardTraffic
+          sudo unshare --net env FIREWALL404_PROTECTION_NS=yes "$RUNNER_TEMP/zones.test" -test.run '^TestProtectionTraffic$' -test.v -test.timeout 120s | bash test/scripts/require-pass.sh TestProtectionTraffic
+          sudo unshare --net env FIREWALL404_SERVICE_NS=yes "$RUNNER_TEMP/zones.test" -test.run '^TestServicesTraffic$' -test.v -test.timeout 90s | bash test/scripts/require-pass.sh TestServicesTraffic
+          sudo unshare --net env FIREWALL404_LOG_NS=yes "$RUNNER_TEMP/zones.test" -test.run '^TestLogTraffic$' -test.v -test.timeout 90s | bash test/scripts/require-pass.sh TestLogTraffic
+          sudo unshare --net env FIREWALL404_ZONE_NS=yes "$RUNNER_TEMP/zones.test" -test.run '^TestZoneTraffic$' -test.v -test.timeout 300s | bash test/scripts/require-pass.sh TestZoneTraffic
+      - run: shellcheck install.sh uninstall.sh deploy/activate.sh deploy/safe.sh deploy/packaging/*.sh
       - name: Build and verify development packages
         run: |
           make tools

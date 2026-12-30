@@ -19,9 +19,11 @@ import (
 	"sync"
 	"time"
 
+	"firewall404/internal/dashboard"
 	"firewall404/internal/firewall"
 	"firewall404/internal/identity"
 	"firewall404/internal/panel"
+	"firewall404/internal/policy"
 	"firewall404/internal/transition"
 	"firewall404/internal/webui"
 )
@@ -39,15 +41,27 @@ var denied = fault{403, "Akses ditolak"}
 var unauth = fault{401, "Sesi tidak valid atau kedaluwarsa"}
 
 type Options struct {
-	Secure bool
-	Proxy  netip.Addr
+	NotificationKey string
+	BackupDir       string
+	Secure          bool
+	Proxy           netip.Addr
 }
 
 type Server struct {
-	db    *sql.DB
-	fw    transition.Client
-	coord *transition.Coordinator
-	opts  Options
+	lastListFailure          int64
+	notificationTransport    http.RoundTripper
+	haDraft                  haReview
+	pullHA                   func(*policy.HA) (sharedPolicy, error)
+	geo                      geoCache
+	review                   string
+	reviewUntil, retryBackup time.Time
+	backupFailed             bool
+	monitor                  dashboard.Monitor
+	zoneSID, zoneProof       string
+	db                       *sql.DB
+	fw                       transition.Client
+	coord                    *transition.Coordinator
+	opts                     Options
 	// Serialize session revocation, reauthentication and mutation in one process.
 	mu     sync.Mutex
 	slots  chan struct{}
@@ -64,10 +78,14 @@ func New(db *sql.DB, fw transition.Client, o Options) (*Server, error) {
 		return nil, err
 	}
 	coord := transition.New(db, fw, persist)
-	coord.OnDiscard(func(tx *sql.Tx, d transition.Draft) error {
+	coord.OnCommit(confirmedHistory)
+	coord.OnDiscard(func(tx *sql.Tx, d transition.Draft, st firewall.Reply) error {
+		if st.RolledBack == d.Config.Revision {
+			queueNotification(tx, "rollback", st.Now/1000)
+		}
 		return (actor{Name: "system", IP: "local"}).audit(tx, "firewall.discard", d.Config.Revision)
 	})
-	return &Server{
+	return &Server{pullHA: fetchShared,
 		db: db, fw: fw, coord: coord, opts: o, slots: make(chan struct{}, 12),
 		origin: http.NewCrossOriginProtection(), files: webui.Assets(),
 		now: time.Now, cost: passwordCost, dummy: []byte(dummy),
@@ -92,7 +110,14 @@ func (s *Server) Maintain() error {
 	if _, err := s.db.Exec(pruneAudit); err != nil {
 		return err
 	}
-	_, err := s.coord.Sync()
+	st, err := s.coord.Sync()
+	if err == nil && st.ListFailure > s.lastListFailure {
+		s.lastListFailure = st.ListFailure
+		queueNotification(s.db, "feed", now/1000)
+	}
+	if err == nil && st.Pending == "" {
+		s.scheduled(st)
+	}
 	return err
 }
 
@@ -138,7 +163,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			name = "index.html"
 		}
 		switch name {
-		case "index.html", "app.js", "language.js", "linux.js", "network.js", "app.css":
+		case "index.html", "theme.js", "app.js", "language.js", "linux.js", "network.js", "zones.js", "packets.js", "dashboard.js", "services.js", "history.js", "protection.js", "wireguard.js", "geo.js", "multiwan.js", "ha.js", "routing.js", "inspection.js", "shaping.js", "app.css":
 			if r.Method != "GET" && r.Method != "HEAD" {
 				http.Error(w, "Method", 405)
 				return
@@ -190,7 +215,7 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 	switch r.Method {
 	case "GET":
 		switch op {
-		case "me", "state", "settings", "audit", "backup", "live", "inventory":
+		case "me", "state", "settings", "audit", "history", "backup", "live", "inventory", "packets", "dashboard", "conntrack", "protection", "services", "multiwan", "ha", "routing", "inspection", "shaping":
 		default:
 			return nil, fault{404, "Tidak ditemukan"}
 		}
@@ -205,6 +230,9 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 		limit := int64(16384)
 		if op == "restore" || op == "restore/preview" {
 			limit = 8 << 20
+		}
+		if op == "zones/preview" || op == "zones/apply" {
+			limit = 512 << 10
 		}
 		raw, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
@@ -257,21 +285,76 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 				return nil, denied
 			}
 			return query(tx, "SELECT at,username,ip,action,detail FROM audit_logs ORDER BY id DESC LIMIT 300")
-		case "live":
+		case "dashboard":
+			if err = tx.Commit(); err != nil {
+				return nil, err
+			}
+			status, err := s.fw.Call(firewall.Request{Op: "status"})
+			if err != nil {
+				return nil, unavailable(err)
+			}
+			metrics := s.monitor.Read(now)
+			metrics.LiveLog = status.LiveLog
+			return metrics, nil
+		case "live", "packets", "conntrack", "protection", "services", "multiwan", "ha", "routing", "inspection", "shaping":
 			if !a.admin() {
 				return nil, denied
 			}
 			if err = tx.Commit(); err != nil {
 				return nil, err
 			}
-			res, err := s.fw.Call(firewall.Request{Op: "live"})
+			res, err := s.fw.Call(firewall.Request{Op: op})
 			if err != nil {
 				return nil, unavailable(err)
+			}
+			if op == "ha" {
+				return res.HA, nil
+			}
+			if op == "routing" {
+				return res.Routing, nil
+			}
+			if op == "inspection" {
+				return res.Inspection, nil
+			}
+			if op == "shaping" {
+				return res.Shaping, nil
+			}
+			if op == "multiwan" {
+				return res.WAN, nil
+			}
+			if op == "protection" {
+				return res.Protection, nil
+			}
+			if op == "services" {
+				if res.Services == nil {
+					return nil, unavailable(errors.New("missing service report"))
+				}
+				return res.Services, nil
+			}
+			if op == "conntrack" {
+				if res.Connections == nil {
+					return nil, unavailable(errors.New("missing conntrack report"))
+				}
+				return res.Connections, nil
+			}
+			if op == "packets" {
+				if res.Packets == nil {
+					return nil, unavailable(errors.New("missing packet report"))
+				}
+				return res.Packets, nil
 			}
 			if res.Chains == nil {
 				res.Chains = []firewall.LiveChain{}
 			}
 			return object{"chains": res.Chains, "warnings": []string{}}, nil
+		case "history":
+			if !a.admin() {
+				return nil, denied
+			}
+			if err = tx.Commit(); err != nil {
+				return nil, err
+			}
+			return s.history()
 		case "backup", "state":
 			if op == "backup" && !a.admin() {
 				return nil, denied
@@ -291,7 +374,86 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 		if !a.admin() {
 			return nil, denied
 		}
-	case "network/preview", "network/apply", "restore/preview", "live", "ipforward", "rules", "preview", "aliases", "delete", "move", "confirm", "cancel", "backend", "restore", "rollback":
+	case "notifications/save", "notifications/test":
+		if !a.admin() {
+			return nil, denied
+		}
+		var q notificationInput
+		if err = decode(raw, &q); err != nil {
+			return nil, err
+		}
+		return s.configureNotification(tx, a, op, q, now)
+	case "inspection/update":
+		if !a.admin() {
+			return nil, denied
+		}
+		if err = decode(raw, &struct{}{}); err != nil {
+			return nil, err
+		}
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
+		result, err := s.fw.Call(firewall.Request{Op: op})
+		if err != nil {
+			return nil, unavailable(err)
+		}
+		return result.Inspection, nil
+	case "geo/prepare":
+		if !a.admin() {
+			return nil, denied
+		}
+		var input struct{ Countries string }
+		if err = decode(raw, &input); err != nil {
+			return nil, err
+		}
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
+		return s.prepareGeo(r.Context(), a, input.Countries, fetchGeo)
+	case "wg/client", "wg/new", "wg/status":
+		if !a.admin() {
+			return nil, denied
+		}
+		var q struct{ Password, Server, Peer string }
+		if err = decode(raw, &q); err != nil {
+			return nil, err
+		}
+		if op == "wg/client" {
+			addr, _ := netip.ParseAddr(ip)
+			if q.Password == "" || (r.TLS == nil && !addr.IsLoopback() && !(s.opts.Proxy.IsValid() && s.opts.Secure && addr.IsValid())) {
+				return nil, denied
+			}
+			if err = checkPassword(tx, a, q.Password, now); err != nil {
+				return nil, err
+			}
+		}
+		if op != "wg/status" {
+			if err = a.audit(tx, op, "WireGuard"); err != nil {
+				return nil, err
+			}
+		}
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
+		return s.wireGuard(op, firewall.WGRequest{Server: q.Server, Peer: q.Peer})
+	case "history/read", "backups/run", "backups/schedule", "backups/download":
+		if !a.admin() {
+			return nil, denied
+		}
+		var q backupRequest
+		if err = decode(raw, &q); err != nil {
+			return nil, err
+		}
+		if op == "backups/run" || op == "backups/schedule" {
+			if err = checkPassword(tx, a, q.Password, now); err != nil {
+				return nil, err
+			}
+		}
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
+		return s.backups(a, op, q)
+	case "ha/sync/preview", "ha/sync", "zones/preview", "zones/apply", "rollback/preview", "network/preview", "network/apply", "restore/preview", "live", "ipforward", "rules", "preview", "aliases", "delete", "move", "confirm", "cancel", "backend", "restore", "rollback":
 		if !a.admin() {
 			return nil, denied
 		}
@@ -299,7 +461,7 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 		if err = decode(raw, &q); err != nil {
 			return nil, err
 		}
-		if op != "preview" && op != "network/preview" && op != "restore/preview" {
+		if op != "preview" && !strings.HasSuffix(op, "/preview") {
 			if err = checkPassword(tx, a, q.Password, now); err != nil {
 				return nil, err
 			}

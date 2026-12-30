@@ -1,0 +1,144 @@
+'use strict';
+
+async function showWGClient(server, peer) {
+  const title = tr('Ekspor kunci privat klien', 'Export client private key');
+  const data = await secure('wg/client', {server, peer}, title, false, true);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'wgExport';
+  const img = new Image();
+  img.alt = 'WireGuard QR';
+  img.src = 'data:image/png;base64,' + data.qr;
+  const link = el('a', tr('Unduh konfigurasi', 'Download configuration'));
+  link.download = 'wg404.conf';
+  link.href = URL.createObjectURL(new Blob([data.profile], {type:'text/plain'}));
+  dialog.append(el('h3', title), el('p', tr(
+    'Rahasiakan QR dan file ini. Jendela ditutup dalam 60 detik.',
+    'Keep this QR and file private. This window closes in 60 seconds.')),
+    img, link, action(tr('Tutup', 'Close'), () => dialog.close()));
+  const close = () => dialog.close();
+  const timer = setTimeout(close, 60000);
+  window.addEventListener('pagehide', close);
+  dialog.onclose = () => {
+    clearTimeout(timer);
+    window.removeEventListener('pagehide', close);
+    URL.revokeObjectURL(link.href);
+    img.removeAttribute('src');
+    dialog.replaceChildren();
+    dialog.remove();
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+async function drawWireGuard() {
+  const box = $('wgPanel'), zones = structuredClone(state.zones), revision = state.revision;
+  box.replaceChildren(el('h3', 'WireGuard · VPN'));
+  if (!zones?.enabled || state.pending) {
+    box.append(el('p', tr('Aktifkan zona dan konfirmasi perubahan dahulu.',
+      'Enable interface zones and confirm pending changes first.')));
+    return;
+  }
+  const servers = zones.wireguard || [];
+  if (!servers.length && zones.groups.some(g => g.name === 'VPN')) {
+    box.append(el('p', tr('Ganti nama zona VPN kustom lebih dahulu.', 'Rename the existing custom VPN zone first.')));
+    return;
+  }
+  const list = el('div', ''), report = el('div', ''), bar = el('div', '');
+  bar.className = 'actions';
+  box.append(el('p', tr(
+    'Gunakan subnet privat yang belum dipakai. Izinkan port UDP server dari WAN ke HOST di Zona. Atur akses VPN, forwarding dan NAT secara terpisah.',
+    'Use an unused private subnet. Allow the server UDP port from WAN to HOST in Zones. Configure VPN access, forwarding and NAT separately.')),
+    el('small', tr('Perubahan server menyambungkan ulang semua peer server itu. Gunakan backup terenkripsi di Riwayat.',
+      'Server changes reconnect its peers. Use encrypted backups in History.')), report, list, bar);
+
+  function fieldsFor(row, specs) {
+    const grid = el('div', '');
+    grid.className = 'linuxInputs';
+    const toggle = document.createElement('input'), label = el('label', '');
+    toggle.type = 'checkbox';
+    toggle.checked = row.enabled;
+    toggle.onchange = () => { row.enabled = toggle.checked; };
+    label.append(toggle, tr('Aktif', 'Enabled'));
+    grid.append(label);
+    for (const [key, title, example] of specs) {
+      const field = el('label', title), input = document.createElement('input');
+      input.value = row[key] || '';
+      input.placeholder = example;
+      if (key === 'port') input.type = 'number';
+      input.oninput = () => { row[key] = key === 'port' ? Number(input.value) : input.value.trim(); };
+      field.append(input);
+      grid.append(field);
+    }
+    return grid;
+  }
+  function render() {
+    list.replaceChildren();
+    for (const s of servers) {
+      const card = el('section', '');
+      card.className = 'zoneRow';
+      card.append(el('h3', tr('Server VPN', 'VPN server')), fieldsFor(s, [
+        ['name', 'Interface', 'wg404a'], ['port', 'UDP', '51820'],
+        ['endpoint', tr('Alamat publik', 'Public endpoint'), 'vpn.example.org'],
+        ['ipv4', 'IPv4 CIDR', '10.88.0.1/24'], ['ipv6', 'IPv6 CIDR', 'fd88::1/64']
+      ]), el('small', tr('Kunci publik', 'Public key') + ' · ' + s.key));
+      for (const p of s.peers || []) {
+        card.append(el('h4', 'Peer'), fieldsFor(p, [
+          ['name', tr('Nama', 'Name'), 'Phone'], ['ipv4', 'IPv4', '10.88.0.2'], ['ipv6', 'IPv6', 'fd88::2'],
+          ['routes', tr('Rute klien (default hanya server)', 'Client routes (server only by default)'), '10.88.0.0/24, fd88::/64']
+        ]), el('small', tr('Kunci publik', 'Public key') + ' · ' + p.key),
+        action(tr('Hapus peer', 'Delete peer'), () => { s.peers.splice(s.peers.indexOf(p), 1); render(); }, true));
+      }
+      card.append(action(tr('Tambah peer', 'Add peer'), async () => {
+        const {key} = await api('wg/new', {server:s.key});
+        (s.peers ||= []).push({key, enabled:true, name:''});
+        render();
+      }), action(tr('Hapus server', 'Delete server'), () => {
+        servers.splice(servers.indexOf(s), 1);
+        render();
+      }, true));
+      list.append(card);
+    }
+  }
+  const review = action(tr('Tinjau perubahan', 'Review changes'), async () => {
+    if (revision !== state.revision) throw Error(tr('Muat ulang', 'Reload'));
+    const next = structuredClone(zones);
+    next.groups = next.groups.filter(g => g.name !== 'VPN');
+    if (servers.length) {
+      next.groups.push({name:'VPN', interfaces:servers.map(s => s.name)});
+      next.wireguard = servers;
+    } else {
+      delete next.wireguard;
+      if ([...(next.rules || []), ...(next.policies || [])].some(r => r.from === 'VPN' || r.to === 'VPN'))
+        throw Error(tr('Hapus rule dan kebijakan VPN di Zona dahulu.', 'Remove VPN rules and policies in Zones first.'));
+    }
+    await reviewChange('zones/preview', 'zones/apply', {zones:next}, tr('Terapkan WireGuard', 'Apply WireGuard'));
+  });
+  review.className = 'primary';
+  bar.append(action(tr('Tambah server', 'Add server'), async () => {
+    const {key} = await api('wg/new', {});
+    servers.push({key, name:'wg404' + servers.length, enabled:false, port:51820 + servers.length, endpoint:''});
+    render();
+  }), review);
+  render();
+
+  async function refresh() {
+    report.replaceChildren(el('h4', tr('Status terkonfirmasi', 'Confirmed status')),
+      action(tr('Segarkan', 'Refresh'), refresh));
+    const {stats} = await api('wg/status', {});
+    for (const s of state.zones?.wireguard || []) {
+      report.append(el('h4', s.name + ' · ' + (s.enabled ? 'UDP ' + s.port : tr('Nonaktif', 'Disabled'))));
+      for (const p of s.peers || []) {
+        const row = el('div', ''), stat = stats?.[p.key];
+        row.className = 'actions';
+        row.append(el('strong', p.name));
+        if (stat) {
+          const last = stat.handshake ? new Date(stat.handshake).toLocaleString() : tr('Belum pernah', 'Never');
+          row.append(el('span', 'Handshake · ' + last + ' · RX ' + stat.rx + ' B · TX ' + stat.tx + ' B'),
+            action(tr('Config dan QR', 'Config and QR'), () => showWGClient(s.key, p.key)));
+        } else row.append(el('span', tr('Nonaktif', 'Disabled')));
+        report.append(row);
+      }
+    }
+  }
+  if (servers.length) await refresh();
+}

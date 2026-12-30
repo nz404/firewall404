@@ -79,7 +79,7 @@ function readRuleForm() {
   const data = Object.fromEntries(new FormData(ruleEditor));
   data.id = Number(data.id) || undefined;
   data.enabled = ruleEditor.elements.enabled.checked;
-  data.logging = Number(ruleEditor.elements.logging.checked);
+  data.logging = Number(data.logging);
   for (const k of ['priority', 'rate', 'connections']) data[k] = Number(data[k] || 0);
   for (const k of ['starts', 'expires']) data[k] = data[k] ? new Date(data[k]).getTime() : 0;
   return data;
@@ -241,7 +241,10 @@ async function load() {
   $('identity').replaceChildren(el('strong', me.user), el('small', me.role));
   for (const el of document.querySelectorAll('[data-admin]')) el.hidden = !admin();
   state = await api('state');
+  $('geoCredit').hidden = !state.zones?.geoip;
   $('publicWarning').hidden = !state.openPanel;
+  $('safeWarning').hidden = !state.paused;
+  $('safeWarning').textContent = tr('Rule Firewall 404 dijeda. Aktifkan kembali melalui firewall404-safe.', 'Firewall 404 rules are paused. Resume them with firewall404-safe.');
   renderNetworkStatus();
   ruleEditor.hidden = true;
   pending();
@@ -480,7 +483,7 @@ function openRuleEditor(r) {
     for (const [k, v] of Object.entries(r)) {
       const i = ruleEditor.elements[k];
       if (!i) continue;
-      if (k === 'enabled' || k === 'logging') i.checked = !!v;
+      if (k === 'enabled') i.checked = !!v;
       else if (k === 'starts' || k === 'expires') i.value = localTime(v);
       else if (['chain', 'action'].includes(k) && !v) continue;
       else {
@@ -561,7 +564,7 @@ $('logout').onclick = run(async () => {
   await api('logout', {});
   location.reload();
 });
-$('loginLang').onchange = (e) => appearance(e.target.value, document.documentElement.dataset.theme);
+$('loginLang').onchange = (e) => appearance(e.target.value);
 for (const input of document.querySelectorAll('input[type=password]')) {
   input.minLength = 8;
   input.maxLength = 72;
@@ -575,7 +578,7 @@ const fields = (form) => Object.fromEntries(new FormData(form));
 async function secure(url, data, title, reset = false, retry = false) {
   if (
     state.deadline &&
-    ['network/apply', 'live', 'rules', 'delete', 'aliases', 'backend', 'ipforward', 'restore', 'rollback', 'move'].includes(url)
+    ['ha/sync', 'zones/apply', 'network/apply', 'live', 'rules', 'delete', 'aliases', 'backend', 'ipforward', 'restore', 'rollback', 'move'].includes(url)
   )
     throw Error(tr('Konfirmasi atau batalkan perubahan sebelumnya'));
   const verified = !retry && (await api('me')).verified;
@@ -591,6 +594,7 @@ async function secure(url, data, title, reset = false, retry = false) {
     form.elements.newPassword.required = reset;
     let sent = false;
     auth.onclose = () => {
+      if (!auth.open) form.onsubmit = auth.onclose = null;
       form.reset();
       if (!sent) reject(new Error(''));
     };
@@ -614,8 +618,7 @@ async function secure(url, data, title, reset = false, retry = false) {
   });
 }
 $('undo').onclick = run(async () => {
-  await secure('rollback', {}, tr('Batalkan perubahan terakhir'));
-  await load();
+  await reviewChange('rollback/preview', 'rollback', {}, tr('Batalkan perubahan terakhir'));
 });
 $('backup').onclick = run(async () => {
   $('backups').open = false;
@@ -630,19 +633,9 @@ $('restore').onchange = run(async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
-  const data = JSON.parse(await file.text());
-  if (!Array.isArray(data.rules)) throw Error(tr('Backup tidak valid', 'Invalid backup'));
-  if (data.version === 4) {
-    const override = confirm(tr('Izinkan perubahan objek eksternal saat restore? Pilih Batal untuk tetap hanya baca. Koneksi bisa terputus.',
-      'Allow changes to external network objects during restore? This may disconnect you. Cancel keeps them read-only.'));
-    return reviewNetwork({ ...data.network, replace: true, override }, data);
-  }
-  await secure(
-    'restore',
-    { rules: data.rules, version: data.version, aliases: data.aliases },
-    tr('Ganti SEMUA rule dengan backup', 'Replace ALL rules from backup') + ` (${data.rules.length})`,
-  );
-  await load();
+  if (file.size > 8 * 1024 * 1024 || file.name.endsWith('.age'))
+    throw Error(tr('Gunakan JSON terdekripsi hingga 8 MiB', 'Use decrypted JSON up to 8 MiB'));
+  await reviewArchive(JSON.parse(await file.text()));
 });
 $('logs').ontoggle = run(async () => {
   if ($('logs').open)
@@ -653,6 +646,7 @@ $('logs').ontoggle = run(async () => {
 
 // Pengaturan akun, sesi, keamanan, dan jaringan.
 function clearSecrets() {
+  $('notifications').querySelectorAll('input').forEach((input) => { input.value = ''; });
   $('qr').removeAttribute('src');
   $('manual').textContent = '';
   $('codes').hidden = true;
@@ -666,14 +660,16 @@ function clearSecrets() {
 }
 
 function showPane(key) {
-  if (['users', 'policy'].includes(key) && !admin()) key = 'account';
+  if (['users', 'policy', 'notifications'].includes(key) && !admin()) key = 'account';
   if (pane !== key) clearSecrets();
   pane = key;
   for (const item of $('panes').children) item.hidden = item.id !== pane;
   for (const b of $('sections').children) b.setAttribute('aria-pressed', String(b.dataset.pane === pane));
 }
 
-function navigate(isSettings, isLinux = false, network = false) {
+function navigate(isSettings, isLinux = false, network = false, dashboard = false) {
+  $('dashboard').hidden = !dashboard;
+  $('dashBtn').setAttribute('aria-pressed', String(dashboard));
   netOpen = network;
   $('netView').hidden = !network;
   $('netBtn').setAttribute('aria-pressed', String(network));
@@ -681,10 +677,13 @@ function navigate(isSettings, isLinux = false, network = false) {
   $('linuxView').hidden = !isLinux;
   $('linuxBtn').setAttribute('aria-pressed', String(isLinux));
   settingsOpen = isSettings;
-  $('rulesView').hidden = isSettings || isLinux || network;
+  $('rulesView').hidden = isSettings || isLinux || network || dashboard;
+  if ($('rulesView').hidden) $('packetPanel').open = false;
+  if ($('rulesView').hidden || !admin()) $('historyPanel').open = false;
   $('settingsView').hidden = !isSettings;
   $('settingsBtn').setAttribute('aria-pressed', String(isSettings));
-  $('home').setAttribute('aria-pressed', String(!isSettings && !isLinux && !network));
+  $('home').setAttribute('aria-pressed', String(!$('rulesView').hidden));
+  $('dashboard').dispatchEvent(new Event('viewchange'));
   clearSecrets();
 }
 $('settingsBtn').onclick = run(async () => {
@@ -763,6 +762,65 @@ function userItem(u) {
   return li;
 }
 
+function drawNotifications(targets) {
+  const panel = $('notifications');
+  panel.replaceChildren(
+    el('h3', tr('Notifikasi', 'Notifications')),
+    el('p', tr(
+      'WAN Multi-WAN mati, tiga login gagal, pembaruan daftar gagal, atau rollback. Satu pesan per kejadian per 5 menit. Tes sekali per menit.',
+      'Alerts for a monitored WAN outage, three failed logins, a failed list update or rollback. One per event type every 5 minutes. One test per minute.'
+    )),
+    action(tr('Perbarui status', 'Refresh status'), settings)
+  );
+  for (const provider of ['telegram', 'discord']) {
+    const target = targets.find((row) => row.provider === provider);
+    const name = provider === 'telegram' ? 'Telegram' : 'Discord';
+    const form = el('form', '');
+    form.dataset.provider = provider;
+    const labels = {
+      ready: tr('Aktif', 'Enabled'), queued: tr('Tes dalam antrean', 'Test queued'),
+      test: tr('Tes', 'Test'), login: 'Login', wan: 'WAN', feed: tr('Daftar', 'List'),
+      rollback: 'Rollback', sent: tr('terkirim', 'sent'), failed: tr('gagal', 'failed'),
+    };
+    const status = target ? target.status.split(' ').map((key) => labels[key]).join(' ') : tr('Mati', 'Off');
+    const when = target?.updated ? ' · ' + new Date(target.updated * 1000).toLocaleString() : '';
+    form.append(el('h4', name + ' · ' + status + when));
+    const field = (title) => {
+      const label = el('label', title);
+      const input = document.createElement('input');
+      input.type = 'password';
+      input.autocomplete = 'new-password';
+      input.required = true;
+      input.maxLength = 256;
+      label.append(input);
+      form.append(label);
+      return input;
+    };
+    const secret = field(provider === 'telegram' ? tr('Token bot', 'Bot token') : 'Discord webhook URL');
+    const chat = provider === 'telegram' ? field(tr('ID chat numerik', 'Numeric chat ID')) : null;
+    const submit = el('button', target ? tr('Ganti tujuan', 'Replace destination') : tr('Aktifkan', 'Enable'));
+    submit.type = 'submit';
+    submit.className = 'primary';
+    form.onsubmit = run(async () => {
+      const data = { provider, enabled: true, secret: secret.value.trim(), chat: chat?.value.trim() || '' };
+      form.reset();
+      await secure('notifications/save', data, submit.textContent + ' · ' + name);
+      await settings();
+    });
+    const test = action(tr('Kirim tes', 'Send test'), async () => {
+      await secure('notifications/test', { provider }, test.textContent + ' · ' + name);
+      await settings();
+    });
+    test.disabled = !target;
+    form.append(submit, test);
+    if (target) form.append(action(tr('Matikan dan hapus', 'Disable and remove'), async () => {
+      await secure('notifications/save', { provider, enabled: false }, tr('Hapus tujuan', 'Remove destination') + ' · ' + name);
+      await settings();
+    }, true));
+    panel.append(form);
+  }
+}
+
 async function settings() {
   const data = await api('settings');
   $('appVersion').textContent = 'Firewall 404 v' + me.appVersion;
@@ -781,6 +839,7 @@ async function settings() {
   $('disable').hidden = $('recoveryBlock').hidden = !me.totp;
   $('remaining').textContent = tr('Kode tersisa', 'Remaining codes') + ' · ' + data.remaining;
   if (admin()) {
+    drawNotifications(data.notifications || []);
     $('userList').replaceChildren(...data.users.map(userItem));
     for (const key of ['minutes', 'attempts', 'retention'])
       $('policyForm').elements[key].value = data.policy[key];
