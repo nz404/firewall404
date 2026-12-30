@@ -52,9 +52,13 @@ jobs:
             if docker exec fw404-init systemctl show --value -p Version >/dev/null; then break; fi
             sleep 1
           done
-          docker cp dist/*."$FORMAT" "fw404-init:/tmp/firewall404.$FORMAT"
-          docker cp test/packaging/distro.sh fw404-init:/tmp/check.sh
-          docker exec fw404-init bash /tmp/check.sh "$FORMAT" "$(git rev-parse HEAD)"
+          docker exec fw404-init systemctl show --value -p Version
+          # Stage both inputs on the container filesystem, outside the /tmp tmpfs.
+          dir=/opt/firewall404-ci
+          docker exec fw404-init mkdir -p "$dir"
+          docker cp dist/*."$FORMAT" "fw404-init:$dir/firewall404.$FORMAT"
+          docker cp test/packaging/distro.sh "fw404-init:$dir/check.sh"
+          docker exec fw404-init bash "$dir/check.sh" "$FORMAT" "$(git rev-parse HEAD)"
   repositories:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

@@ -3,12 +3,13 @@
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 [[ $(< /proc/1/comm) == systemd && -e /run/systemd/container ]]
+dir=$(dirname -- "$0")
 case "$1" in
     deb)
         apt-get -o APT::Update::Error-Mode=any update
-        DEBIAN_FRONTEND=noninteractive apt-get --no-remove install -y /tmp/firewall404.deb ;;
+        DEBIAN_FRONTEND=noninteractive apt-get --no-remove install -y "$dir/firewall404.deb" ;;
     rpm)
-        dnf -y install /tmp/firewall404.rpm ;;
+        dnf -y install "$dir/firewall404.rpm" ;;
     *) exit 2 ;;
 esac
 test -x /usr/sbin/nft
