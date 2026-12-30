@@ -2,13 +2,20 @@ name: Release
 on:
   push:
     tags: ['v*']
+concurrency:
+  group: firewall404-stable-release
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
   release:
+    needs: verify
     permissions:
       contents: write
-    runs-on: ubuntu-latest
+    environment: package-signing
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -19,7 +26,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
-      - run: make test
       - name: Build tagged packages
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
@@ -34,10 +40,48 @@ jobs:
           cd dist
           cat SHA256SUMS.amd64 SHA256SUMS.arm64 > SHA256SUMS
           sha256sum --check --strict SHA256SUMS
+      - name: Reject a stale stable tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName' > "$RUNNER_TEMP/tags"
+          while read -r tag; do
+            if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              dpkg --compare-versions "${GITHUB_REF_NAME#v}" gt "${tag#v}" || exit 1
+            fi
+          done < "$RUNNER_TEMP/tags"
+      - name: Install repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils createrepo-c rpm gnupg libarchive-tools
+      - name: Sign and verify packages and repository indexes
+        env:
+          SIGNING_KEY_B64: ${{ secrets.SIGNING_KEY_B64 }}
+          SIGNING_FINGERPRINT: ${{ vars.SIGNING_FINGERPRINT }}
+        run: bash deploy/repository/build.sh
+      - name: Stage public files for Pages
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: site
+          retention-days: 7
       - name: Publish verified assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file docs/release.md \
             --title "Firewall 404 $GITHUB_REF_NAME" \
-            dist/*.deb dist/*.rpm dist/SHA256SUMS
+            dist/*.deb dist/*.deb.asc dist/*.rpm dist/SHA256SUMS dist/SHA256SUMS.asc site/firewall404.asc
+  pages:
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy signed repositories
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

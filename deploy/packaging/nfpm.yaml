@@ -30,6 +30,10 @@ overrides:
     recommends:
       - iptables-nft
 contents:
+  - src: deploy/safe.sh
+    dst: /usr/sbin/firewall404-safe
+    file_info:
+      mode: 0755
   - src: deploy/activate.sh
     dst: /usr/sbin/firewall404-activate
     file_info:
@@ -71,8 +75,22 @@ contents:
     type: config|noreplace
     file_info:
       mode: 0600
+  - src: bin/THIRD-PARTY-NOTICES.txt
+    dst: /usr/share/doc/firewall404/THIRD-PARTY-NOTICES.txt
+    file_info:
+      mode: 0644
   - src: LICENSE
     dst: /usr/share/doc/firewall404/LICENSE
+    file_info:
+      mode: 0644
+  - src: README.md
+    dst: /usr/share/doc/firewall404/README.md
+    file_info:
+      mode: 0644
+  - src: docs/repositories.md
+    dst: /usr/share/doc/firewall404/repositories.md
+  - src: docs/release.md
+    dst: /usr/share/doc/firewall404/release.md
     file_info:
       mode: 0644
   - src: docs/deploy.md
@@ -93,6 +111,14 @@ contents:
       mode: 0644
   - src: docs/vm.md
     dst: /usr/share/doc/firewall404/vm.md
+    file_info:
+      mode: 0644
+  - src: docs/wireguard.md
+    dst: /usr/share/doc/firewall404/wireguard.md
+    file_info:
+      mode: 0644
+  - src: docs/wireguard-licenses.txt
+    dst: /usr/share/doc/firewall404/wireguard-licenses.txt
     file_info:
       mode: 0644
   - src: docs/web.md

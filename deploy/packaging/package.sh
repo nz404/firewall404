@@ -10,6 +10,7 @@ VERSION=$(sh deploy/packaging/version.sh)
 export VERSION
 out=${DIST_DIR:-dist}
 mkdir -p "$out"
+cp bin/THIRD-PARTY-NOTICES.txt "$out/THIRD-PARTY-NOTICES.$ARCH.txt"
 deb="firewall404_${VERSION}-1_${ARCH}.deb"
 rpm="firewall404-${VERSION}-1.${rpm_arch}.rpm"
 "$NFPM" package --config deploy/packaging/nfpm.yaml --packager deb --target "$out/$deb"
