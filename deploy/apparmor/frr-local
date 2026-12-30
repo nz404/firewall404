@@ -1,0 +1,5 @@
+# Additional rules for the Ubuntu bgpd and ospfd profiles only.
+@{run}/firewall404-routing/r[0-9]*/@{profile_name}.conf r,
+owner @{run}/firewall404-routing/r[0-9]*/s/@{profile_name}.pid rwk,
+owner @{run}/firewall404-routing/r[0-9]*/s/@{profile_name}.vty rw,
+@{run}/firewall404-routing/r[0-9]*/s/zserv.api rw,

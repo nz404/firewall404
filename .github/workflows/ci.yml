@@ -66,9 +66,17 @@ jobs:
       - name: Check BGP filters, OSPF and forwarded traffic between three namespaces
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nftables iproute2 util-linux frr
+          sudo apt-get install -y --no-install-recommends nftables iproute2 util-linux frr apparmor
           # The disposable runner has just installed a default FRR instance.
           sudo systemctl stop frr.service
+          # Extend the FRR profiles only on this disposable runner.
+          if sudo grep -qx Y /sys/module/apparmor/parameters/enabled; then
+            sudo mkdir -p /etc/apparmor.d/local
+            for daemon in bgpd ospfd; do
+              sudo tee -a "/etc/apparmor.d/local/$daemon" < deploy/apparmor/frr-local > /dev/null
+              sudo apparmor_parser -r "/etc/apparmor.d/$daemon"
+            done
+          fi
           go test -c -o "$RUNNER_TEMP/frr.test" ./internal/firewall
           shellcheck test/scripts/frr-traffic.sh
           sudo sh test/scripts/frr-traffic.sh "$RUNNER_TEMP/frr.test" | bash test/scripts/require-pass.sh TestFRRTraffic

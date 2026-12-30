@@ -94,6 +94,20 @@ func TestFRRPeer(t *testing.T) {
 	}
 }
 
+func TestBGPValidatorVersion(t *testing.T) {
+	for version, want := range map[string]bool{
+		"zebra version 10.5.1":         true,
+		"zebra version 10.5.1 (build)": true,
+		"zebra version 10.5.10":        false,
+		"zebra version 10.3":           false,
+		"":                             false,
+	} {
+		if useBGPVTYCheck(version) != want {
+			t.Errorf("unexpected validator for %q", version)
+		}
+	}
+}
+
 func TestFRRTraffic(t *testing.T) {
 	if os.Getenv("FIREWALL404_FRR_NS") != "yes" {
 		t.SkipNow()
@@ -109,6 +123,29 @@ func TestFRRTraffic(t *testing.T) {
 	if err = os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("reject invalid BGP syntax", func(t *testing.T) {
+		version := frrVersion()
+		dir, err := routerFiles(map[string]string{"bgpd": "hostname fw404-test\n", "vtysh": "!\n"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+		if err := checkRouterConfig(dir, "bgpd", version); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "bgpd.conf"), []byte("fw404-invalid-command\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkRouterConfig(dir, "bgpd", version); err == nil {
+			t.Fatal("accepted invalid BGP syntax")
+		}
+		if err := os.Rename(filepath.Join(dir, "bgpd.conf"), filepath.Join(dir, "invalid.conf")); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkRouterConfig(dir, "bgpd", version); err == nil {
+			t.Fatal("accepted missing BGP configuration")
+		}
+	})
 	launch := func(role, name, cidr string) func(string, string) {
 		p := exec.Command(os.Args[0], "-test.run=^TestFRRPeer$")
 		p.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNET}

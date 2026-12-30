@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -174,19 +175,27 @@ func frrVersion() string {
 	return version
 }
 
-func routerFiles(conf map[string]string) (string, error) {
+func routerUser() (int, int, error) {
 	group, err := user.LookupGroup("frr")
 	if err != nil {
-		return "", err
+		return 0, 0, err
 	}
 	account, err := user.Lookup("frr")
 	if err != nil {
-		return "", err
+		return 0, 0, err
 	}
 	uid, uerr := strconv.Atoi(account.Uid)
 	gid, gerr := strconv.Atoi(group.Gid)
-	if uerr != nil || gerr != nil || uid <= 0 || gid <= 0 {
-		return "", errors.New("invalid frr account")
+	if uerr != nil || gerr != nil || uid <= 0 || gid <= 0 || uint64(uid) >= math.MaxUint32 || uint64(gid) >= math.MaxUint32 {
+		return 0, 0, errors.New("invalid frr account")
+	}
+	return uid, gid, nil
+}
+
+func routerFiles(conf map[string]string) (string, error) {
+	uid, gid, err := routerUser()
+	if err != nil {
+		return "", err
 	}
 	if err = os.MkdirAll(routingDir, 0711); err != nil {
 		return "", err
@@ -268,6 +277,46 @@ func routerCommand(ctx context.Context, dir, name string, check bool) *routerChi
 	return child
 }
 
+// In FRR 10.5.1 bgpd -C can abort while activating a peer before
+// its keepalive thread has started. Select the parser before running it.
+// A failed check must never trigger a retry with a different validator.
+func useBGPVTYCheck(version string) bool {
+	const affected = "zebra version 10.5.1"
+	return version == affected || strings.HasPrefix(version, affected+" ")
+}
+
+func checkRouterConfig(dir, name, version string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	var c *routerChild
+	if name == "bgpd" && useBGPVTYCheck(version) {
+		uid, gid, err := routerUser()
+		if err != nil {
+			return err
+		}
+		// Offline syntax check only. Read our private vtysh.conf and
+		// bgpd.conf as frr without connecting to any running daemon.
+		cmd := exec.CommandContext(ctx, "/usr/bin/vtysh", "-C", "--config_dir", dir, "--vty_socket", dir+"/s", "-f", dir+"/bgpd.conf")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+		cmd.Env = []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
+		c = &routerChild{cmd: cmd}
+		cmd.Stdout = &c.log
+		cmd.Stderr = &c.log
+	} else {
+		c = routerCommand(ctx, dir, name, true)
+	}
+	err := c.cmd.Run()
+	output := c.log.String()
+	lower := strings.ToLower(output)
+	if err != nil || strings.Contains(lower, "unknown command") || strings.Contains(lower, "failure") ||
+		strings.Contains(lower, "error:") || strings.Contains(lower, "invalid input") ||
+		strings.Contains(lower, "no such command") || strings.Contains(lower, "can't open configuration") ||
+		strings.Contains(lower, "failed to open configuration") {
+		return fmt.Errorf("FRR %s validation failed (%v) %.700s", name, err, output)
+	}
+	return nil
+}
+
 func (m *routerState) review(r *policy.Routing) (string, error) {
 	if err := m.conflicts(); err != nil {
 		return "", err
@@ -279,6 +328,9 @@ func (m *routerState) review(r *policy.Routing) (string, error) {
 	configs, err := routingConfig(r)
 	if err != nil {
 		return "", err
+	}
+	if configs["bgpd"] != "" && useBGPVTYCheck(version) {
+		configs["vtysh"] = "!\n"
 	}
 	dir, err := routerFiles(configs)
 	if err != nil {
@@ -292,14 +344,8 @@ func (m *routerState) review(r *policy.Routing) (string, error) {
 		if !ok {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		c := routerCommand(ctx, dir, name, true)
-		err = c.cmd.Run()
-		cancel()
-		output := c.log.String()
-		lower := strings.ToLower(output)
-		if err != nil || strings.Contains(lower, "unknown command") || strings.Contains(lower, "failure") || strings.Contains(lower, "error:") || strings.Contains(lower, "invalid input") || strings.Contains(lower, "no such command") {
-			return "", fmt.Errorf("FRR %s validation failed (%v) %.700s", name, err, output)
+		if err := checkRouterConfig(dir, name, version); err != nil {
+			return "", err
 		}
 		fmt.Fprintf(&text, "%s\n%s", name, cfg)
 	}
