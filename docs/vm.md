@@ -1,14 +1,177 @@
-# Firewall 404 v2.0.2 release checks
+# Firewall 404 v2.1.0 release checks
 
 Use disposable Linux VMs with console access, two network adapters and snapshots. Keep a second client on a different source network. Run the package checks on Debian or Ubuntu amd64 and arm64 and on an RPM-based distribution x86_64 and aarch64. Keep the primary SSH link up when testing the secondary adapter. Never run the integration tests on a production machine.
 
+## Verify the panel access policy
+
+On a clean installation try All clients, `::/0` and two IPv4 /1 networks. The wizard must request a restricted selection until all admins have enabled 2FA. Choose an individual client or a private subnet, complete setup and check the listener using `sudo ss -ltn`. Keep console access. Verify that public network expansion is rejected from the panel as well. Enroll every administrator in 2FA and keep recovery codes offline. Run `sudo firewall404-activate --access` with an isolated test network. Select a wildcard listener and press Enter at the exposure warning. Check the original listener is unchanged. Repeat, select `2` to proceed and cancel at final review. Check again.
+
+Run `make test` from the checkout. In a clean Ubuntu VM, follow [the repository test](repositories.md#release-and-verification) to inspect both package formats and verify that unsigned or modified downloads fail. Use only the disposable key in that test.
+
+## Safe mode console
+
+On a disposable Linux host with Go, nftables, iproute2, util-linux and iptables-nft installed, run these tests in an empty network namespace.
+
+```bash
+go test ./internal/firewall ./internal/web -run 'TestSafeExpiry|TestConsole'
+go test -c -o ./safe.test ./internal/firewall
+sudo unshare --net env FIREWALL404_SAFE_NS=yes ./safe.test -test.run '^TestSafeTraffic$' -test.v -test.timeout 90s
+```
+
+The TCP probe uses two namespaces. For each backend the managed test port must be blocked, then reachable during a pause, then blocked again. The SSH test port must stay reachable. The client excluded from the panel must remain blocked. The separate administrator table and rule handles must be identical.
+
+In a package VM, keep a hypervisor console open and create a reversible test rule on an unused test port. Confirm it in the panel. Run `sudo firewall404-safe`. In option 1 wait 120 seconds without confirming and check that the test rule returns. Repeat with confirmation, inspect the warning after reloading the panel and use option 2. Repeat once with a reboot instead of option 2. Test option 3 with a cancellation first, then a confirmed restore. Check both the active kernel rule and the SQLite-backed dashboard after the panel returns. Verify choice 4 using an SSH tunnel. Use choice 5 on a test viewer and verify session revocation, the unchanged viewer role and second factor. Try an unknown username and verify that no account appears.
+
+## First activation and recovery
+
+Install a package built from this checkout on a disposable VM with systemd. Take a clean snapshot before activation. Keep the hypervisor console open. Do not publish the management panel on the Internet for this test.
+
+1. Run `go test ./internal/setup ./cmd/firewall404d` on Linux. Run `sudo firewall404-activate --ssh-port 2222` if the test SSH listener uses 2222. Check all displayed interfaces, the protected ports and the LAN URL. Test `0`, invalid input and `-1`. Cancellation must leave no new active listener or account.
+2. Temporarily occupy 8443 on the chosen LAN IP with a test listener. Check the port list and try that port manually. Verify that the wizard rejects it and proposes another port. Stop the test listener.
+3. Select LAN and a restricted client address. Choose different WAN and LAN interfaces or skip both. Review and select 1. Verify the certificate fingerprint from a second client, sign in as `admin` and check that a fresh SSH session works. Confirm that the zone draft alone has no effect. Preview a disposable change and let it expire after 120 seconds.
+4. Run `sudo firewall404-activate --access` and cancel. Verify the existing login, rules, zones and listener still work. Repeat a successful change and check the service logs and existing accounts.
+5. On a separate clone, select public IP with a manually entered address for a router you control. Keep outbound access blocked. Inspect `sudo ss -ltnp` and the certificate IP subject alternative names. The listener must use a local IP and the generated certificate must include both IPs. Only test the optional lookup with permission to contact ipify. Verify manual fallback if the lookup fails.
+6. Test the SSH tunnel and proxy modes separately. Verify that a non-loopback proxy upstream uses TLS. On disposable snapshots, interrupt setup during initialization and rerun `sudo firewall404-activate --resume`. Check that committed credentials survive and that a failed access change restores the previous file.
+
+## Zone traffic
+
+In a disposable Debian or Ubuntu Linux VM with Go 1.26.12 or later, IPv6 and network namespaces, run from the project root as a regular user with sudo access.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y iproute2 nftables util-linux
+go test -count=1 ./...
+mkdir -p bin
+go test -c -o bin/zones.test ./test/integration
+sudo unshare --net env FIREWALL404_ZONE_NS=yes ./bin/zones.test \
+  -test.run '^TestZoneTraffic$' -test.v -test.timeout 300s
+```
+
+Expect **PASS** after about two and a half minutes. The gateway namespace must start with only loopback and an empty ruleset. Three child namespaces use veth links. Before applying, the WAN peer reaches the gateway, LAN and DMZ. After applying, new connections time out except for protected ports and an explicit WAN to DMZ exception. LAN and DMZ can reach WAN, an existing TCP stream still echoes, UDP replies reach both DHCP client ports and an excluded panel client times out. Tests cover both IP families, both backends, cancellation, actual 120-second expiry and preservation of foreign objects and policy. The TCP listeners are echo services. The UDP probes exercise ports without negotiating leases.
+
+On a second VM with a saved 2.0.2 installation, compare rule lists, users, aliases and reachability before and after upgrade. Check that zone filtering remains disabled. Test Network → Zones with two adapters and console access. Try a custom zone, cancel preview, then start a trial and leave it unconfirmed. Verify automatic recovery. Repeat, confirm in the original session and reboot. Test a fresh SSH login and panel login, DHCP renewal, IPv6 routing, a restricted service and any production proxy or VPN paths. Verify viewer access is read-only and that v5 backup restore and Undo show the proposed changes.
+
+## Dynamic protection
+
+On a disposable Linux VM with Go 1.26.12 or later, nftables, iproute2, util-linux, dnsmasq-base and kernel NFLOG and NAT support, run from the checkout.
+
+```bash
+go test -count=1 ./...
+mkdir -p bin
+go test -c -o bin/protection.test ./test/integration
+sudo unshare --net env FIREWALL404_PROTECTION_NS=yes ./bin/protection.test \
+  -test.run '^TestProtectionTraffic$' -test.v -test.timeout=120s
+```
+
+The namespace must be empty. This test uses local synthetic lists and peer namespaces. Check Monitor, Block, independent DMZ forwarding, DNS redirection, DoT and known DoH IP blocking, allowed DNS forwarders, actual IPv4 and IPv6 traffic, an invalid refresh, restart recovery, manual exceptions, unrestricted management allowlists and removal of the owned table. For the larger test add `FW404_LARGE_TEST=yes` after `env` and allow 300 seconds. The web VM test with DNS enabled also checks an application domain, HTTP logs, cancellation and leases.
+
+The optional command below downloads the built-in feeds to memory without applying them. Check [provider terms](rules.md#sources-and-terms) first. Keep this test out of CI and do not run it more than once per hour.
+
+```bash
+FW404_CHECK_PUBLIC_FEEDS=yes go test -count=1 ./internal/web -run '^TestFeedFormatsOnline$' -v -timeout 360s
+```
+
+For a manual test use an isolated LAN client, a working DNS forwarder and a hostname under your control. Compare normal resolution with Monitor, then Block. Check the matching log entry, preview **Allow**, confirm and repeat from a fresh client. Test a failed custom download, check the warning and restore all modes to Off. Verify SSH and panel access after each trial.
+
+## Live log
+
+Use a disposable Linux VM with the prerequisites from the zone test and kernel support for `nfnetlink_log`. If modular, load it with `sudo modprobe nfnetlink_log`. From the project root run the following.
+
+```bash
+mkdir -p bin
+go test -c -o bin/zones.test ./test/integration
+sudo unshare --net env FIREWALL404_LOG_NS=yes ./bin/zones.test \
+  -test.run '^TestLogTraffic$' -test.v -test.timeout 90s
+```
+
+Expect **PASS** on nftables and iptables-nft. A WAN peer namespace sends IPv4 and IPv6 TCP traffic to the gateway and through an explicit policy to a DMZ peer. Port 41000 echoes, port 41001 times out and the WAN default blocks 41002. A held connection to 41003 survives while an additional connection is denied. The test checks NFLOG metadata, refusal of a second subscriber, cancellation and restored connectivity. Run the separate web VM test below to check the HTTP endpoint with a real peer.
+
+In a panel VM, enable **Live log** on one accept and one drop rule. Preview and confirm. Connect from an independent test client. Verify filters, pause, resume and both languages. Choose **Create rule from this row** and close the draft. Check that the revision and rules are unchanged. Verify a viewer cannot read the feed. With traffic stopped, check expiry after five minutes. In an upgrade VM verify old kernel logging still emits messages and new live-only rules produce no per-packet journal output.
+
+## Dashboard
+
+Use the same disposable Linux VM, kernel with IPv6, tools and Go version as above. Ensure the kernel supports `nf_conntrack_netlink` and `nfnetlink_log`. Load the modules with `sudo modprobe nf_conntrack_netlink` and `sudo modprobe nfnetlink_log` if needed.
+
+```bash
+go test -count=1 ./...
+mkdir -p bin
+go test -c -o bin/dashboard.test ./test/integration
+sudo unshare --net env FIREWALL404_LOG_NS=yes ./bin/dashboard.test \
+  -test.run '^TestLogTraffic$' -test.v -test.timeout 90s
+```
+
+Look for **conntrack ESTABLISHED** on both backends and a final **PASS**. This test also checks a forwarded IPv6 tuple, refused connections, rollback, argument validation and the 128-row limit with 140 open sockets. The separate web VM test exercises the actual non-root panel, privileged daemon, SQLite session, metrics and connection endpoints.
+
+1. In a panel VM, open **Dashboard** and wait for two samples. Compare RAM with `free -b`, the disk with `df -B1 /` and uptime with `cat /proc/uptime`. Compare the RX and TX totals with `ip -s link`.
+2. Select the test interface. Transfer data from a peer over an allowed TCP connection and leave the connection open. Verify that the graph responds, switch interfaces, then search for the peer address and port as an admin. Check that the connection still works.
+3. Sign in as a viewer. Check that the system overview remains visible, the table is hidden and an authenticated GET to `/api/conntrack` returns HTTP 403.
+4. In browser developer tools, check that dashboard requests stop on navigation or when the tab is hidden. Confirm no asset requests go to external domains. Repeat in Bahasa Indonesia, dark mode and a narrow viewport.
+
+## DHCP and DNS
+
+Use an isolated disposable Debian or Ubuntu VM with IPv6 and Go 1.26.12 or later. Run from the project root.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y dnsmasq-base nftables iproute2 util-linux
+mkdir -p bin
+go test -c -o bin/services.test ./test/integration
+sudo unshare --net env FIREWALL404_SERVICE_NS=yes ./bin/services.test \
+  -test.run '^TestServicesTraffic$' -test.v -test.timeout 90s
+```
+
+Expect **PASS**. The test uses private gateway, LAN and WAN network namespaces. It checks local listener conflicts and a competing DHCP offer, accepts a dynamic lease and a reservation, resolves a host override, forwards another query to a test upstream, and checks that WAN receives no service even with a permissive WAN policy. It cancels the first successful trial, confirms the next and checks a daemon restart.
+
+To exercise the HTTP workflow on the fresh web test VM below, also set `FIREWALL404_DNS_VM=yes` on the TestWebVM command. The extra test applies a DMZ scope and checks DNS, a lease, the protected API and backup. On a packaged system, repeat with the shipped systemd unit. Verify any AppArmor or SELinux policy allows dnsmasq to read the supplied configuration and maintain the private lease file. Leave system DNS configuration intact.
+
+## Configuration history and encrypted backups
+
+Run the API and SQLite checks as an ordinary user from the project root.
+
+```bash
+go test -count=1 ./internal/web -run 'TestHistoryReview|TestEncryptedSchedule|TestSnapshotRecoveryAndRetention|TestBackupFailureAndRetry' -v
+```
+
+For traffic tests, use a **fresh disposable Linux VM** with console access and no existing Firewall 404 state. Install dnsmasq-base and the dependencies in the next section. Follow the VM A build and binary installation steps below. As root, run this command once on VM A in place of the regular TestWebVM command.
+
+```bash
+unshare --net --mount --propagation private env FIREWALL404_DISPOSABLE_VM=yes FIREWALL404_WEB_VM=yes FIREWALL404_DNS_VM=yes \
+  ./bin/vm.test -test.run '^TestWebVM$' -test.v -test.timeout=480s
+```
+
+Expect PASS after the real 120-second timeout. The test uses HTTP, a non-root panel, the root daemon and real packet traffic. It downloads and decrypts a scheduled age backup, compares the result with the corresponding history entry, rejects a direct restore, previews it and checks that a DMZ DNS query succeeds during the restore trial. Cancellation must stop replies without adding a history entry.
+
+On a separate installed VM, follow the [backup instructions](../README.md#encrypted-backups). Compare versions before and after an alias change. Import the decrypted JSON and cancel in preview. Check that no trial started. Repeat and confirm the trial from the original session after testing fresh access. Verify the alias, allowlist, unaffected admin rules and a new history entry. Restart the panel after a daily run and check that the same UTC day does not produce a duplicate. Check that a viewer cannot read history or download files.
+
+## Upgrade from 2.0.2
+
+Use another fresh, disposable VM with the same prerequisites and VM A setup below. Place verified 2.0.2 binaries named `firewall404` and `firewall404d` under `/opt/firewall404-2.0.2/` as root-owned executables. Keep the new binaries on PATH. Run the test as root on empty state directories.
+
+```bash
+unshare --net --mount --propagation private env FIREWALL404_DISPOSABLE_VM=yes FIREWALL404_WEB_VM=yes FIREWALL404_UPGRADE_VM=yes \
+  ./bin/vm.test -test.run '^TestWebVM$' -test.v -test.timeout=480s
+```
+
+To test an upgrade from the unmodified 2.1.0 release instead, place its binaries under `/opt/firewall404-2.1.0/` and add `FW404_FROM_210=yes` to the same command after `env`. This also compares existing history and verifies that no feeds were enabled.
+
+This mode creates accounts, preferences, MFA, an alias and a confirmed firewall rule with the old services. It stops them, starts the new binaries against the same data, compares the exported configuration and checks access, revision, history, disabled defaults and the independent admin table. It tests binary and state compatibility. Test the package manager, systemd restart and reboot separately on your distribution.
+
 ## Build and automated checks
 
-From the candidate checkout with Go 1.26, Git, Bash, Make and ShellCheck installed, run the following.
+Run the commands from the repository root. Unit tests stay beside the Go packages they exercise.
+
+| Path | Purpose |
+| --- | --- |
+| `test/integration/` | Linux integration tests and shared network namespace helpers |
+| `test/browser/appearance.cjs` | Chrome tests for the embedded panel with simulated API responses |
+| `test/packaging/repository.sh` | [APT and DNF checks](repositories.md#release-and-verification) with a disposable signing key |
+| `test/scripts/require-pass.sh` | Check Go test output for required tests that were skipped or missing |
+
+From the candidate checkout with Go 1.27.5, Git, Bash, Make and ShellCheck installed, run the following.
 
 ```bash
 make test
-shellcheck install.sh uninstall.sh deploy/activate.sh deploy/packaging/*.sh
+shellcheck install.sh uninstall.sh deploy/activate.sh deploy/safe.sh deploy/packaging/*.sh deploy/repository/build.sh test/packaging/*.sh test/scripts/*.sh
 make tools
 for arch in amd64 arm64; do
   make packages ARCH="$arch" NFPM="$PWD/bin/tools/nfpm"
@@ -16,14 +179,14 @@ for arch in amd64 arm64; do
 done
 ```
 
-Check that the package version is 2.0.2 before installing. Use a candidate commit for packaging. To exercise the embedded UI with mocked HTTP responses on a Chrome workstation, run the following in the project root.
+Check that the package version is 2.1.0 before installing. Use a candidate commit for packaging. To exercise the embedded UI with mocked HTTP responses on a Chrome workstation with Node.js 20 or later, run the following in the project root. Playwright Core (Apache-2.0) is only used for this test.
 
 ```bash
-npm install --prefix bin --no-save --ignore-scripts playwright-core@1.56.1
-NODE_PATH="$PWD/bin/node_modules" node test/appearance.cjs
+npm install --prefix bin --no-save --ignore-scripts playwright-core@1.66.1
+NODE_PATH="$PWD/bin/node_modules" node test/browser/appearance.cjs
 ```
 
-The optional Linux integration tests require two separate fresh VM snapshots. Install nftables, iptables-nft, iproute2 and util-linux. Ensure the kernel supports bridge, 8021q, IPv6 and network namespaces. Build the native binaries with `make build ARCH=amd64` or `ARCH=arm64`. Run `go test -c -o bin/vm.test ./test`. In each test VM install the binaries as root without activating the package.
+The optional Linux integration tests require two separate fresh VM snapshots. Install nftables, iptables-nft, iproute2 and util-linux. Ensure the kernel supports bridge, 8021q, IPv6 and network namespaces. Build the native binaries with `make build ARCH=amd64` or `ARCH=arm64`. Run `go test -c -o bin/vm.test ./test/integration`. In each test VM install the binaries as root without activating the package.
 
 ```bash
 getent passwd firewall404 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin firewall404
@@ -43,7 +206,7 @@ unshare --net --mount --propagation private env FIREWALL404_DISPOSABLE_VM=yes \
 
 ## 1. Appearance
 
-Open the browser console and Network inspector. Save Indonesian and dark mode, then English and light mode. Verify immediate text and color changes without tab navigation or a password prompt. The preferences response must contain lang and theme. Check that no null-property exception appears. Repeat as a viewer and reload.
+Open the browser console and Network inspector. Save **Auto (follow system)** under **Settings > My account > Appearance**. Switch the device between dark and light. Verify the panel follows immediately without a reload or another preferences request. Reload and check that the saved mode is still automatic. Save Indonesian and dark mode, then English and light mode. Verify each manual theme stays fixed when the device changes. The preferences response must contain lang and theme. Repeat as a viewer and check that changing the sign-in language preserves the chosen mode.
 
 ## 2. Passwords and session isolation
 
