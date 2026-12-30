@@ -70,7 +70,8 @@ jobs:
           # The disposable runner has just installed a default FRR instance.
           sudo systemctl stop frr.service
           go test -c -o "$RUNNER_TEMP/frr.test" ./internal/firewall
-          sudo unshare --net env FIREWALL404_FRR_NS=yes "$RUNNER_TEMP/frr.test" -test.run '^TestFRRTraffic$' -test.v -test.timeout 240s | bash test/scripts/require-pass.sh TestFRRTraffic
+          shellcheck test/scripts/frr-traffic.sh
+          sudo sh test/scripts/frr-traffic.sh "$RUNNER_TEMP/frr.test" | bash test/scripts/require-pass.sh TestFRRTraffic
   inspection:
     runs-on: ubuntu-26.04
     timeout-minutes: 15

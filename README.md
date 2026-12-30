@@ -238,12 +238,12 @@ Reserve IPv4 table 214 and policy priorities 31998 and 31999. Forwarded traffic 
 
 ### Test FRR in a disposable VM
 
-Use Linux with Go, FRR 10, iproute2, nftables and util-linux. Run from the source directory with no stock FRR instance active. The test refuses a populated starting namespace. It starts a second router and a TCP client in separate network namespaces. It uses the daemon binaries directly, outside the production systemd launcher.
+Use Linux with Go, FRR 10, iproute2, nftables and util-linux. Run from the source directory with no stock FRR instance active. The test helper creates private network and mount namespaces. If the distribution left files under `/run/frr`, the helper mounts an empty temporary filesystem there for the test only. The test refuses a populated starting network namespace. It starts a second router and a TCP client in separate network namespaces. It uses the daemon binaries directly, outside the production systemd launcher.
 
 ```sh
 go test ./...
 go test -c -o /tmp/fw404-frr.test ./internal/firewall
-sudo unshare --net env FIREWALL404_FRR_NS=yes FIREWALL404_FRR_TIMEOUT=yes /tmp/fw404-frr.test -test.run '^TestFRRTraffic$' -test.v -test.timeout 340s
+sudo env FIREWALL404_FRR_TIMEOUT=yes sh test/scripts/frr-traffic.sh /tmp/fw404-frr.test
 ```
 
 The client should reach `198.51.100.1` through BGP and `10.44.0.1` through OSPF. The BGP import filter must exclude `203.0.113.0/24`. The peer must receive no local BGP export. The optional timeout adds two minutes. For a separate deployment check, verify `ip -4 rule`, `ip -4 route show table 214` and `systemctl list-units 'firewall404-r*'` before and after turning off. Keep console access for cold boot tests.

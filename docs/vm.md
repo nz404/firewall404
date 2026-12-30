@@ -165,6 +165,7 @@ Run the commands from the repository root. Unit tests stay beside the Go package
 | `test/integration/` | Linux integration tests and shared network namespace helpers |
 | `test/browser/appearance.cjs` | Chrome tests for the embedded panel with simulated API responses |
 | `test/packaging/repository.sh` | [APT and DNF checks](repositories.md#release-and-verification) with a disposable signing key |
+| `test/scripts/frr-traffic.sh` | Isolate the FRR traffic test from the host network and runtime files |
 | `test/scripts/require-pass.sh` | Check Go test output for required tests that were skipped or missing |
 
 From the candidate checkout with Go 1.27.5, Git, Bash, Make and ShellCheck installed, run the following.
