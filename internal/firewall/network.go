@@ -7,6 +7,7 @@ import (
 
 	"firewall404/internal/network"
 	"firewall404/internal/panel"
+	"firewall404/internal/policy"
 )
 
 type networkTrial struct {
@@ -23,11 +24,14 @@ func (e *Engine) planNetwork(q Request) (Reply, error) {
 	if err := q.Config.Validate(); err != nil {
 		return Reply{}, err
 	}
+	if err := e.checkWG(q.Config.Zones); err != nil {
+		return Reply{}, err
+	}
 	k, ok := e.kernel.(*Kernel)
 	if !ok {
 		return Reply{}, stale
 	}
-	if !c.Replace && (q.Config.Backend != e.current.Backend || !slices.Equal(q.Config.Rules, e.current.Rules)) {
+	if !c.Replace && (e.zonesChanged(q.Config) || q.Config.Backend != e.current.Backend || !slices.Equal(q.Config.Rules, e.current.Rules)) {
 		return Reply{}, errors.New("unexpected simultaneous firewall change")
 	}
 	if c.Allow != "" {
@@ -48,6 +52,48 @@ func (e *Engine) planNetwork(q Request) (Reply, error) {
 	plan, err := network.Prepare(v, e.current.Managed.Network, c)
 	if err != nil {
 		return Reply{}, err
+	}
+	for _, step := range plan.Apply {
+		for _, z := range []*policy.ZoneConfig{e.current.Zones, q.Config.Zones} {
+			if h := z.Cluster(); h != nil && (step.Name == h.Link || step.Parent == h.Link || step.Name == h.Device || step.Parent == h.Device) {
+				return Reply{}, errors.New("disable HA before changing its interfaces")
+			}
+			if step.Kind != "route" && (z.FRR().Uses(step.Name) || z.FRR().Uses(step.Parent)) {
+				return Reply{}, errors.New("disable dynamic routing before changing a routing interface")
+			}
+			for _, s := range z.Shapers() {
+				if step.Name == s.IFB() || step.Parent == s.IFB() || step.Name == s.Device && step.Kind != "route" && step.Kind != "address" {
+					return Reply{}, errors.New("disable CAKE before changing shaped interfaces")
+				}
+			}
+			if m := z.WAN(); m != nil {
+				for _, l := range m.Links {
+					if (step.Name == l.Device || step.Parent == l.Device) && step.Kind != "route" {
+						return Reply{}, errors.New("disable Multi-WAN before changing WAN interfaces or addresses")
+					}
+				}
+			}
+			for _, s := range z.Tunnels() {
+				if s.Name == step.Name || s.Name == step.Parent {
+					return Reply{}, errors.New("manage VPN interfaces in WireGuard")
+				}
+			}
+		}
+		for _, sc := range []*policy.Services{e.current.Zones.ServiceConfig(), q.Config.Zones.ServiceConfig()} {
+			if sc == nil {
+				continue
+			}
+			for _, scope := range sc.Scopes {
+				if step.Name == scope.Device && (step.Kind == "address" || step.Kind == "link" || step.Remove) {
+					return Reply{}, errors.New("disable interface services before changing addresses or links")
+				}
+			}
+		}
+	}
+	if len(plan.Apply) != 0 || e.zonesChanged(q.Config) {
+		if err := checkZoneLinks(q.Config.Zones, plan.Apply); err != nil {
+			return Reply{}, err
+		}
 	}
 	// Both previews and applies have a fresh random next revision. Bind the
 	// proof to everything else, including the base and the restored firewall.
@@ -115,7 +161,7 @@ func (e *Engine) changeNetwork(n *networkTrial, undo bool) error {
 			e.setAccess(e.current)
 			err = errors.Join(err, e.install(e.current.Snapshot))
 		}
-		return err
+		return errors.Join(err, k.checkExclusions(e.current.Zones, true))
 	}
 	if n.Install {
 		if n.Allow != "" {
@@ -125,5 +171,8 @@ func (e *Engine) changeNetwork(n *networkTrial, undo bool) error {
 			return err
 		}
 	}
-	return network.Run(n.Plan.Apply, false)
+	if err := network.Run(n.Plan.Apply, false); err != nil {
+		return err
+	}
+	return k.checkExclusions(e.current.Pending.Zones, true)
 }

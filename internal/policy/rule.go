@@ -2,6 +2,13 @@
 // firewall-relevant fields belong here. User labels and notes stay in SQLite.
 package policy
 
+// Keep the original value 1 for rules that explicitly requested kernel logging.
+const (
+	LogOff = iota
+	LogKernelAndLive
+	LogLive
+)
+
 type Rule struct {
 	ID           int64  `json:"id"`
 	Family       string `json:"family"`
@@ -28,8 +35,9 @@ type Rule struct {
 }
 
 type Snapshot struct {
-	Format   int    `json:"format"`
-	Revision string `json:"revision"`
-	Backend  string `json:"backend"`
-	Rules    []Rule `json:"rules"`
+	Zones    *ZoneConfig `json:"zones,omitempty"`
+	Format   int         `json:"format"`
+	Revision string      `json:"revision"`
+	Backend  string      `json:"backend"`
+	Rules    []Rule      `json:"rules"`
 }

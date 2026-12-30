@@ -63,7 +63,7 @@ func (r Rule) Validate() error {
 	}
 	if r.Priority < 0 || r.Priority > 999999 || r.Starts < 0 || r.Starts > 8640000000000000 || r.Expires < 0 || r.Expires > 8640000000000000 ||
 		(r.Expires != 0 && r.Starts >= r.Expires) || r.Rate < 0 || r.Rate > 10000 || r.Connections < 0 || r.Connections > 65535 ||
-		(r.Logging != 0 && r.Logging != 1) {
+		(r.Logging < LogOff || r.Logging > LogLive) {
 		return errors.New("prioritas, jadwal atau limit tidak valid")
 	}
 	if r.Type != "filter" && (r.Action != "" || r.Chain != "" || r.Rate != 0 || r.Connections != 0) {
@@ -127,6 +127,9 @@ func (r Rule) Addresses(v6 bool) (string, string, string) {
 func (r Rule) Active(ms int64) bool { return r.Starts <= ms && (r.Expires == 0 || ms < r.Expires) }
 
 func (s Snapshot) Validate() error {
+	if err := s.Zones.Validate(); err != nil {
+		return err
+	}
 	if s.Format != 1 || !Revision(s.Revision) || !slices.Contains([]string{"auto", "nft", "iptables"}, s.Backend) ||
 		s.Rules == nil || len(s.Rules) > 500 {
 		return errors.New("snapshot atau backend tidak valid")

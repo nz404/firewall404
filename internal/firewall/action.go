@@ -105,12 +105,25 @@ func (e *Engine) begin(s policy.Snapshot, t *trial) (Reply, error) {
 	}
 	e.current = next
 	e.deadline = until
+	e.pair.trial()
 	var err error
 	if t == nil {
 		err = e.install(s)
 	} else {
 		if err = e.change(t, false); err == nil {
 			err = e.verify(t)
+		}
+	}
+	if err == nil && e.zonesChanged(&s) {
+		err = e.services.start(s.Zones.ServiceConfig())
+		if err == nil && !s.Zones.Cluster().Equal(e.current.Zones.Cluster()) {
+			err = e.pair.set(s)
+		}
+		if err == nil && !s.Zones.FRR().Equal(e.current.Zones.FRR()) {
+			err = e.routing.set(s.Zones.FRR())
+		}
+		if err == nil && !s.Zones.IDS().Equal(e.current.Zones.IDS()) {
+			err = e.setInspection(s.Zones.IDS())
 		}
 	}
 	if err != nil {

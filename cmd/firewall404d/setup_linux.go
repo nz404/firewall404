@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -9,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -25,8 +25,8 @@ import (
 	"time"
 
 	"firewall404/internal/identity"
-	"firewall404/internal/panel"
 	"firewall404/internal/policy"
+	"firewall404/internal/setup"
 )
 
 func generate(ips []net.IP) ([]byte, []byte, error) {
@@ -69,7 +69,7 @@ func saveFile(path string, data []byte, gid int) error {
 	return os.Rename(f.Name(), path)
 }
 
-func configure(extra string) error {
+func configure(extra string, stage bool) error {
 	dir := filepath.Dir(identity.Config)
 	st, err := os.Lstat(dir)
 	if err != nil || !st.IsDir() || st.Sys().(*syscall.Stat_t).Uid != 0 || st.Mode().Perm()&0022 != 0 {
@@ -89,120 +89,67 @@ func configure(extra string) error {
 		n, _ := strconv.Atoi(s)
 		ssh[n] = true
 	}
-	ports := []string{}
-	for n := range ssh {
-		ports = append(ports, strconv.Itoa(n))
-	}
-	slices.Sort(ports)
-	fmt.Println("Protected SSH ports", strings.Join(ports, ","))
-	input := bufio.NewScanner(os.Stdin)
-	ask := func(label, def string) string {
-		fmt.Printf("%s [%s] ", label, def)
-		if !input.Scan() {
-			return ""
-		}
-		if v := strings.TrimSpace(input.Text()); v != "" {
-			return v
-		}
-		return def
-	}
-	port := ask("Panel TCP port", "8080")
-	n, _ := strconv.Atoi(port)
-	if !policy.Port(port) || n < 1024 || ssh[n] {
-		return errors.New("use a free non-SSH port from 1024 to 65535")
-	}
-	mode := strings.ToLower(ask("Access (local, lan, public, proxy)", "local"))
-	host, proxy, cookie := "127.0.0.1", "", "0"
-	switch mode {
-	case "local":
-	case "lan", "public":
-		host = ask("Bind IP or * for both IPv4 and IPv6", "*")
-	case "proxy":
-		host = ask("Proxy upstream bind IP or *", "127.0.0.1")
-		proxy = ask("Trusted proxy IP", "127.0.0.1")
-		a, e := netip.ParseAddr(proxy)
-		if e != nil || a.Zone() != "" || a.Is4In6() || a.IsMulticast() || a.IsUnspecified() {
-			return errors.New("invalid proxy IP")
-		}
-		fmt.Println("Terminate HTTPS at the proxy and overwrite X-Forwarded-For with the client IP.")
-	default:
-		return errors.New("invalid access mode")
-	}
-	if host == "*" {
-		host = "::"
-	}
-	addr, e := netip.ParseAddr(host)
-	if e != nil || addr.Zone() != "" || addr.Is4In6() || addr.IsMulticast() || addr.IsLinkLocalUnicast() {
-		return errors.New("invalid bind IP")
-	}
-	if addr.IsUnspecified() {
-		host = "::"
-	}
-	if proxy != "" && !addr.IsUnspecified() {
-		a := netip.MustParseAddr(proxy)
-		if a.Is6() != addr.Is6() || a.IsLoopback() != addr.IsLoopback() {
-			return errors.New("proxy and bind addresses are incompatible")
-		}
-	}
-	allow := strings.ReplaceAll(ask("Panel client IPs or CIDRs, comma separated", panel.Open), " ", "")
-	if _, err = panel.Parse(allow); err != nil {
+	inv, err := setup.Discover(os.Getenv("SSH_CONNECTION"))
+	if err != nil {
 		return err
 	}
-	if mode == "local" && !panel.Allows(allow, "127.0.0.1") {
-		return errors.New("allow 127.0.0.1 for the SSH tunnel")
+	for n := range ssh {
+		inv.SSH = append(inv.SSH, n)
 	}
-	if mode != "local" && panel.Unrestricted(allow) {
-		fmt.Println("WARNING Open allowlist. Restrict access and enable 2FA.")
+	slices.Sort(inv.SSH)
+	if len(inv.SSH) >= 128 {
+		return errors.New("too many SSH ports")
+	}
+	ports := []string{}
+	for _, n := range inv.SSH {
+		ports = append(ports, strconv.Itoa(n))
+	}
+	inv.Busy, err = listeningPorts()
+	if err != nil {
+		return err
+	}
+	check := func(host, port string) error {
+		err := checkBind(host, port)
+		if errors.Is(err, syscall.EADDRINUSE) && ownPanelPort(port) {
+			return nil
+		}
+		return err
+	}
+	wizard := setup.Wizard{Inventory: inv, Lookup: setup.LookupIPv4, CheckPort: check,
+		Admin2FA: os.Getenv("FIREWALL404_SETUP_ADMIN_2FA") == "yes"}
+	p, err := wizard.Run(os.Stdin, os.Stdout)
+	if err != nil {
+		return err
+	}
+	if err = check(p.Host, p.Port); err != nil {
+		return fmt.Errorf("panel port changed: %w", err)
 	}
 	id := rand.Text()
-	var certPath, keyPath string
-	var cert, key []byte
-	var gid int
-	scheme := "http"
-	ips := []net.IP{net.ParseIP(host)}
-	if addr.IsUnspecified() {
-		ips = nil
-		local, e := net.InterfaceAddrs()
-		if e != nil {
-			return e
-		}
-		for _, v := range local {
-			if a, ok := v.(*net.IPNet); ok && a.IP.IsGlobalUnicast() {
-				ips = append(ips, a.IP)
+	var certPath, keyPath, fingerprint string
+	cookie := "1"
+	if p.Mode == "tunnel" {
+		cookie = "0"
+	}
+	if p.TLS() {
+		var cert, key []byte
+		if p.Cert == "" {
+			ips, err := certificateIPs(p)
+			if err != nil {
+				return err
 			}
-		}
-		if len(ips) == 0 {
-			return errors.New("no routable address found")
-		}
-	}
-	if !addr.IsUnspecified() {
-		local, e := net.InterfaceAddrs()
-		if e != nil {
-			return e
-		}
-		if !slices.ContainsFunc(local, func(a net.Addr) bool { ip, _, _ := net.ParseCIDR(a.String()); return ip.Equal(ips[0]) }) {
-			return errors.New("bind IP not assigned here")
-		}
-	}
-	if mode != "local" {
-		cookie = "1"
-	}
-	if !addr.IsLoopback() || mode == "lan" || mode == "public" {
-		scheme = "https"
-
-		switch ask("TLS (auto or own)", "auto") {
-		case "auto":
 			cert, key, err = generate(ips)
-		case "own":
-			cert, err = os.ReadFile(ask("Certificate chain PEM path", ""))
-			if err == nil {
-				key, err = os.ReadFile(ask("Private key PEM path", ""))
+			if err != nil {
+				return err
 			}
-		default:
-			return errors.New("choose auto or own")
-		}
-		if err != nil {
-			return err
+		} else {
+			cert, err = os.ReadFile(p.Cert)
+			if err != nil {
+				return err
+			}
+			key, err = os.ReadFile(p.Key)
+			if err != nil {
+				return err
+			}
 		}
 		pair, err := tls.X509KeyPair(cert, key)
 		if err != nil {
@@ -212,35 +159,24 @@ func configure(extra string) error {
 		if err != nil || time.Now().Before(leaf.NotBefore) || time.Now().After(leaf.NotAfter) {
 			return errors.New("invalid or expired certificate")
 		}
+		if p.Mode == "public" && leaf.VerifyHostname(p.Advertise) != nil {
+			return errors.New("the certificate must cover the public IP shown in the dashboard URL")
+		}
+		if p.Cert != "" && p.Mode != "public" && leaf.VerifyHostname(p.Advertise) != nil {
+			fmt.Println("Use the DNS name on your custom certificate in the browser.")
+		}
+		sum := sha256.Sum256(leaf.Raw)
+		fingerprint = hex.EncodeToString(sum[:])
 		u, err := user.Lookup(identity.User)
 		if err != nil {
 			return err
 		}
-		gid, err = strconv.Atoi(u.Gid)
+		gid, err := strconv.Atoi(u.Gid)
 		if err != nil || gid <= 0 {
 			return errors.New("invalid web group")
 		}
 		certPath = filepath.Join(dir, id+".crt")
 		keyPath = filepath.Join(dir, id+".key")
-		fmt.Printf("Certificate SHA-256 %X (expires %s)\n", sha256.Sum256(leaf.Raw), leaf.NotAfter.Format(time.DateOnly))
-	}
-	if mode == "local" {
-		fmt.Printf("ssh -N -L 127.0.0.1:%s:127.0.0.1:%s user@server\n", port, port)
-	}
-	for _, ip := range ips {
-		fmt.Printf("Panel %s://%s/\n", scheme, net.JoinHostPort(ip.String(), port))
-	}
-	if mode == "proxy" {
-		fmt.Println("Use the public HTTPS URL at your reverse proxy. The address above is the upstream.")
-	}
-	var out strings.Builder
-	for _, kv := range []string{"HOST=" + host, "PORT=" + port, "COOKIE_SECURE=" + cookie, "TRUSTED_PROXY=" + proxy, "TLS_CERT=" + certPath, "TLS_KEY=" + keyPath, "ALLOWLIST=" + allow, "ACCESS_ID=" + id, "SSH_PORTS=" + strings.Join(ports, ",")} {
-		fmt.Fprintln(&out, "FIREWALL404_"+kv)
-	}
-	if ask("Save these access settings? (yes/no)", "no") != "yes" {
-		return errors.New("access unchanged")
-	}
-	if certPath != "" {
 		if err = saveFile(certPath, cert, gid); err != nil {
 			return err
 		}
@@ -248,5 +184,144 @@ func configure(extra string) error {
 			return err
 		}
 	}
-	return saveFile(filepath.Join(dir, "access.env"), []byte(out.String()), 0)
+	var out strings.Builder
+	for _, kv := range []string{"HOST=" + p.Host, "PORT=" + p.Port, "COOKIE_SECURE=" + cookie, "TRUSTED_PROXY=" + p.Proxy, "TLS_CERT=" + certPath, "TLS_KEY=" + keyPath, "ALLOWLIST=" + p.Allow, "ACCESS_ID=" + id, "SSH_PORTS=" + strings.Join(ports, ","),
+		"SETUP_WAN=" + p.WAN, "SETUP_LAN=" + p.LAN, "SETUP_MODE=" + p.Mode, "SETUP_URL=" + p.URL(), "SETUP_FINGERPRINT=" + fingerprint} {
+		fmt.Fprintln(&out, "FIREWALL404_"+kv)
+	}
+	name := "access.env"
+	if stage {
+		name = "access.next"
+	}
+	return saveFile(filepath.Join(dir, name), []byte(out.String()), 0)
+}
+
+func certificateIPs(p setup.Plan) ([]net.IP, error) {
+	if p.Host == "::" {
+		var ips []net.IP
+		addrs, err := net.InterfaceAddrs()
+		if err != nil {
+			return nil, err
+		}
+		for _, addr := range addrs {
+			if ip, ok := addr.(*net.IPNet); ok && ip.IP.IsGlobalUnicast() {
+				ips = append(ips, ip.IP)
+			}
+		}
+		if len(ips) == 0 {
+			return nil, errors.New("no assigned IP")
+		}
+		return ips, nil
+	}
+	ips := []net.IP{net.ParseIP(p.Host)}
+	if p.Advertise != p.Host {
+		ips = append(ips, net.ParseIP(p.Advertise))
+	}
+	return ips, nil
+}
+
+// Bind without listening so the probe never accepts a client connection.
+func checkBind(host, port string) error {
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		return err
+	}
+	family := syscall.AF_INET6
+	var sa syscall.Sockaddr
+	if a.Is4() {
+		family = syscall.AF_INET
+		sa = &syscall.SockaddrInet4{Port: n, Addr: a.As4()}
+	} else {
+		sa = &syscall.SockaddrInet6{Port: n, Addr: a.As16()}
+	}
+	fd, err := syscall.Socket(family, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(fd)
+	return syscall.Bind(fd, sa)
+}
+
+func listeningPorts() ([]int, error) {
+	var result []int
+	for _, file := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		data, err := os.ReadFile(file)
+		if os.IsNotExist(err) && strings.HasSuffix(file, "6") {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 4 || fields[3] != "0A" {
+				continue
+			}
+			_, s, _ := strings.Cut(fields[1], ":")
+			port, err := strconv.ParseUint(s, 16, 16)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, int(port))
+		}
+	}
+	slices.Sort(result)
+	return slices.Compact(result), nil
+}
+
+// During --access the existing web process stays online. Only permit reuse
+// when every listener on this port belongs to the current systemd MainPID.
+func ownPanelPort(port string) bool {
+	pid, err := strconv.Atoi(os.Getenv("FIREWALL404_PANEL_PID"))
+	if err != nil || pid <= 1 {
+		return false
+	}
+	base := filepath.Join("/proc", strconv.Itoa(pid))
+	binary, err := os.Readlink(base + "/exe")
+	if err != nil || binary != "/usr/bin/firewall404" {
+		return false
+	}
+	fds, err := os.ReadDir(base + "/fd")
+	if err != nil {
+		return false
+	}
+	owned := map[string]bool{}
+	for _, entry := range fds {
+		link, e := os.Readlink(base + "/fd/" + entry.Name())
+		if e == nil {
+			owned[link] = true
+		}
+	}
+	found := false
+	for _, file := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		raw, e := os.ReadFile(file)
+		if os.IsNotExist(e) && strings.HasSuffix(file, "6") {
+			continue
+		}
+		if e != nil {
+			return false
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			f := strings.Fields(line)
+			if len(f) < 10 || f[3] != "0A" {
+				continue
+			}
+			_, hexPort, _ := strings.Cut(f[1], ":")
+			n, e := strconv.ParseUint(hexPort, 16, 16)
+			if e != nil {
+				return false
+			}
+			if strconv.Itoa(int(n)) == port {
+				if !owned["socket:["+f[9]+"]"] {
+					return false
+				}
+				found = true
+			}
+		}
+	}
+	return found
 }

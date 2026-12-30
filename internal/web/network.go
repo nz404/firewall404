@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -14,12 +15,17 @@ import (
 	"firewall404/internal/firewall"
 	"firewall404/internal/network"
 	"firewall404/internal/panel"
+	"firewall404/internal/policy"
 	"firewall404/internal/transition"
 )
 
 type change struct {
-	Network *network.Change
-	Edit    *firewall.Edit `json:"edit,omitempty"`
+	Policy             *accessPolicy
+	Forward4, Forward6 bool
+	Zones              *policy.ZoneConfig
+	ZoneProof          string
+	Network            *network.Change
+	Edit               *firewall.Edit `json:"edit,omitempty"`
 	row
 	Revision, PreviewRevision, Password, Operation, Direction, Backend, Ports string
 	Version                                                                   int
@@ -49,6 +55,12 @@ func (s *Server) current() (firewall.Reply, proposal, error) {
 		err = json.Unmarshal(d.Data, &p)
 	} else {
 		p.Config, err = loadConfig(tx)
+		if err == nil {
+			err = baseline(tx, st)
+		}
+		if err == nil {
+			err = tx.Commit()
+		}
 	}
 	return st, p, err
 }
@@ -60,23 +72,61 @@ func (s *Server) state(a actor, op string) (any, error) {
 	}
 	c := p.Config
 	out := object{"rules": c.Rules, "aliases": c.Aliases}
+	if a.admin() && op == "state" && c.Zones == nil {
+		draft := map[string]string{}
+		for _, name := range []string{"WAN", "LAN"} {
+			if device := os.Getenv("FIREWALL404_SETUP_" + name); device != "" {
+				draft[device] = name
+			}
+		}
+		if len(draft) > 0 {
+			out["zoneDraft"] = draft
+		}
+	}
+	if c.Zones != nil {
+		zones := *c.Zones
+		if zones.GeoIP != nil && op != "backup" {
+			meta := *zones.GeoIP
+			meta.Data = ""
+			zones.GeoIP = &meta
+		}
+		if !a.admin() {
+			zones.HA = nil
+			zones.Routing = nil
+			zones.Inspection = nil
+			zones.Shaping = nil
+			zones.MultiWAN = nil
+			zones.GeoIP = nil
+			zones.WireGuard = nil
+			zones.Services = nil
+			zones.Protection = nil
+		}
+		out["zones"] = &zones
+	}
 	if op == "backup" {
+		if len(c.Zones.Tunnels()) > 0 {
+			return nil, fault{409, "WireGuard requires encrypted backup (History)"}
+		}
 		if st.Pending != "" {
 			return nil, fault{409, "Selesaikan perubahan terlebih dahulu"}
 		}
 		out["version"] = 3
 		if st.Allow != "" {
 			out["version"] = 4
+			if c.Zones != nil {
+				out["version"] = 5
+			}
 			out["network"] = network.Change{Replace: true, Steps: network.Desired(st.Managed.Network), Allow: st.Allow}
 		}
 		return out, nil
 	}
 	out["revision"] = st.Revision
 	out["protectedPorts"] = st.Protected
+	out["paused"] = st.Paused
 	if a.admin() {
 		out["allowlist"] = st.Allow
 		out["clientIP"] = a.IP
-		out["openPanel"] = st.Public && panel.Unrestricted(st.Allow)
+		out["openPanel"] = st.Public && panel.ExpandsPublicNetworks("", st.Allow)
 	}
 	out["backend"] = st.Backend
 	out["managed4"] = st.Managed.IPv4
@@ -144,7 +194,16 @@ func (s *Server) network(a actor, op string, q change) (any, error) {
 	c := p.Config
 	var action *firewall.Action
 	var netChange *network.Change
-	preview := op == "network/preview" || op == "restore/preview"
+	preview := strings.HasSuffix(op, "/preview")
+	if op == "ha/sync/preview" {
+		op = "ha/sync"
+	}
+	if op == "zones/preview" {
+		op = "zones/apply"
+	}
+	if op == "rollback/preview" {
+		op = "rollback"
+	}
 	if op == "restore/preview" {
 		op = "restore"
 	}
@@ -152,7 +211,17 @@ func (s *Server) network(a actor, op string, q change) (any, error) {
 		op = "network/apply"
 	}
 	var detail string
-	if op == "network/apply" || op == "restore" && q.Version == 4 {
+	if op == "restore" && q.Version == 6 {
+		if q.Policy == nil || !q.Policy.valid() || q.Backend == "" || q.Network == nil && st.Allow != "" {
+			return nil, bad("Backup tidak valid")
+		}
+	} else if q.Policy != nil {
+		return nil, bad("Backup tidak valid")
+	}
+	if q.Zones != nil && op != "zones/apply" && !(op == "restore" && q.Version >= 5) {
+		return nil, bad("Unexpected zones")
+	}
+	if op == "network/apply" || op == "restore" && q.Version >= 4 && (q.Version != 6 || q.Network != nil) {
 		if q.Network == nil || q.Network.Replace != (op == "restore") || op == "restore" && q.Network.Allow == "" {
 			return nil, bad("Invalid network request")
 		}
@@ -162,13 +231,29 @@ func (s *Server) network(a actor, op string, q change) (any, error) {
 			if !panel.Allows(netChange.Allow, a.IP) {
 				return nil, bad("Invalid allowlist or current IP excluded")
 			}
+			if st.Public && panel.ExpandsPublicNetworks(st.Allow, netChange.Allow) && !AdminFactorsReady(s.db) {
+				return nil, bad("Aktifkan 2FA untuk semua admin sebelum memperluas akses panel ke jaringan publik.")
+			}
 		}
 		raw, _ := json.Marshal(netChange)
 		detail = " " + string(raw)
-	} else if q.Network != nil || preview {
+	} else if q.Network != nil {
 		return nil, bad("Invalid network request")
 	}
 	switch op {
+	case "ha/sync":
+		c, err = s.syncHA(a, c, st.Revision, preview)
+		if err != nil {
+			return nil, err
+		}
+	case "zones/apply":
+		if err = s.hydrateGeo(a, q.Zones.Geo(), c.Zones.Geo()); err != nil {
+			return nil, err
+		}
+		if q.Zones == nil && (c.Zones.Guard() == nil || len(c.Zones.Groups) != 0) || q.Zones.Equal(c.Zones) {
+			return nil, bad("Tidak ada perubahan zona")
+		}
+		c.Zones = q.Zones
 	case "network/apply":
 	case "live":
 		if q.Edit == nil || len(q.Edit.Key) != 64 || !slices.Contains([]string{"accept", "drop", "dnat"}, q.Edit.Action) || q.Edit.Port < 1 || q.Edit.Port > 65535 {
@@ -190,6 +275,28 @@ func (s *Server) network(a actor, op string, q change) (any, error) {
 			return nil, err
 		}
 	}
+	if g := c.Zones.Geo(); g != nil && a.IP != "local" && (op == "restore" || op == "rollback") && !g.Equal(p.Config.Zones.Geo()) {
+		g.Admin = a.IP
+	}
+	// Refuse a new connected route through the tunnel for this administrator.
+	if client, err := netip.ParseAddr(a.IP); err == nil {
+		for _, s := range c.Zones.Tunnels() {
+			if !s.Enabled {
+				continue
+			}
+			for _, addr := range []string{s.IPv4, s.IPv6} {
+				prefix, err := netip.ParsePrefix(addr)
+				if err != nil || !prefix.Contains(client.Unmap()) {
+					continue
+				}
+				if !slices.ContainsFunc(p.Config.Zones.Tunnels(), func(old policy.WGServer) bool {
+					return old.Enabled && old.Key == s.Key && (old.IPv4 == addr || old.IPv6 == addr)
+				}) {
+					return nil, bad("WireGuard subnet includes your management address")
+				}
+			}
+		}
+	}
 	snap, err := c.project(token(16))
 	if err != nil {
 		return nil, err
@@ -199,7 +306,16 @@ func (s *Server) network(a actor, op string, q change) (any, error) {
 		if e != nil {
 			return nil, bad(e.Error())
 		}
-		return object{"script": res.Preview, "proof": res.Proof, "revision": st.Revision}, nil
+		if res.ZoneProof != "" {
+			s.zoneSID, s.zoneProof = a.SID, res.ZoneProof
+		}
+		out := object{"script": res.Preview, "proof": res.Proof, "zoneProof": res.ZoneProof, "revision": st.Revision}
+		if op == "restore" {
+			out["comparison"], err = s.reviewRestore(a, st, c, q, true)
+		} else if op == "ha/sync" {
+			out["comparison"] = object{"before": share(p.Config), "after": share(c)}
+		}
+		return out, err
 	}
 	if op == "preview" {
 		reply, err := s.fw.Call(firewall.Request{Op: "preview", Base: st.Revision, Config: &snap})
@@ -208,16 +324,32 @@ func (s *Server) network(a actor, op string, q change) (any, error) {
 		}
 		return object{"revision": st.Revision, "script": reply.Preview, "warnings": warningsFor(snap.Rules, st.Protected, st.Now)}, nil
 	}
-	data, err := json.Marshal(proposal{c, a.SID, a.Name, a.IP, op})
+	if op == "restore" {
+		if _, err = s.reviewRestore(a, st, c, q, false); err != nil {
+			return nil, err
+		}
+	}
+	if !c.Zones.Equal(p.Config.Zones) {
+		if q.ZoneProof == "" || s.zoneSID != a.SID || s.zoneProof != q.ZoneProof {
+			return nil, fault{409, "Tinjau kembali zona di sesi ini"}
+		}
+		s.zoneSID, s.zoneProof = "", ""
+	} else if q.ZoneProof != "" {
+		return nil, bad("Unexpected zone proof")
+	}
+	data, err := json.Marshal(proposal{Config: c, SID: a.SID, Username: a.Name, IP: a.IP, Operation: op, Policy: q.Policy})
 	if err != nil {
 		return nil, err
 	}
 	if err = s.record(a, "apply.request", op+detail+" "+st.Revision); err != nil {
 		return nil, err
 	}
-	reply, err := s.coord.ApplyAction(st.Revision, snap.Backend, snap.Rules, data, action, netChange)
+	reply, err := s.coord.ApplySnapshot(st.Revision, snap, data, action, netChange, q.ZoneProof)
 	if err != nil {
-		if _, syncErr := s.coord.Sync(); syncErr == nil && (action != nil || netChange != nil) {
+		if _, syncErr := s.coord.Sync(); syncErr == nil && (action != nil || netChange != nil || q.ZoneProof != "") {
+			if q.ZoneProof != "" && c.Zones.ServiceConfig() != nil {
+				return nil, fault{409, err.Error()}
+			}
 			return nil, fault{409, "Perubahan ditolak. Muat ulang dan periksa port, rule, atau status forwarding."}
 		}
 		return nil, unavailable(err)
@@ -290,8 +422,18 @@ func (s *Server) edit(c *configuration, op string, q change) error {
 			return bad("Operasi alias tidak valid")
 		}
 	case "restore":
-		if q.Version < 1 || q.Version > 4 || q.Rules == nil || q.Version >= 3 && q.Aliases == nil || q.Version < 3 && len(q.Aliases) != 0 {
+		if q.Version < 1 || q.Version > 6 || q.Rules == nil || q.Version >= 3 && q.Aliases == nil || q.Version < 3 && len(q.Aliases) != 0 {
 			return bad("Backup tidak valid")
+		}
+		if q.Version == 6 {
+			c.Backend = q.Backend
+			c.Zones = q.Zones
+		}
+		if q.Version == 5 {
+			if q.Zones == nil {
+				return bad("Backup tidak valid")
+			}
+			c.Zones = q.Zones
 		}
 		c.Rules = q.Rules
 		c.Aliases = append([]alias{}, q.Aliases...)

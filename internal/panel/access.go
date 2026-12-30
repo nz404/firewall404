@@ -60,6 +60,44 @@ func Allows(raw, ip string) bool {
 	return false
 }
 
+// PrivateNetwork checks that the entire subnet is private. A private
+// interface can have a mask extending well beyond its private range.
+func PrivateNetwork(prefix netip.Prefix) bool {
+	for _, block := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"} {
+		network := netip.MustParsePrefix(block)
+		if prefix.Bits() >= network.Bits() && network.Contains(prefix.Addr()) {
+			return true
+		}
+	}
+	return false
+}
+
+// ExpandsPublicNetworks checks for new broad grants. Individual client
+// addresses are allowed for initial setup. Never impede a narrower grant.
+func ExpandsPublicNetworks(previous, proposed string) bool {
+	old, _ := Parse(previous)
+	list, err := Parse(proposed)
+	if err != nil {
+		return true
+	}
+	for _, prefix := range list {
+		if prefix.Bits() == prefix.Addr().BitLen() || PrivateNetwork(prefix) {
+			continue
+		}
+		covered := false
+		for _, prior := range old {
+			if prior.Bits() <= prefix.Bits() && prior.Contains(prefix.Addr()) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return true
+		}
+	}
+	return false
+}
+
 func Unrestricted(raw string) bool {
 	list, _ := Parse(raw)
 	for _, p := range list {

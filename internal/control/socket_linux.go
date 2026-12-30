@@ -75,7 +75,18 @@ func (s *Server) Serve(h Handler) error {
 			return err
 		}
 		peer, err := credentials(conn)
-		if err != nil || peer.Uid != s.uid || peer.Gid != s.gid || peer.Pid <= 0 {
+		handler := h
+		if err == nil && peer.Uid == 0 && peer.Pid > 0 {
+			// Root gets only the fixed recovery operations, never the web protocol.
+			engine, ok := h.(interface {
+				Console(firewall.Request) (firewall.Reply, error)
+			})
+			if !ok {
+				conn.Close()
+				continue
+			}
+			handler = consoleHandler(engine.Console)
+		} else if err != nil || peer.Uid != s.uid || peer.Gid != s.gid || peer.Pid <= 0 {
 			conn.Close()
 			continue
 		}
@@ -85,13 +96,17 @@ func (s *Server) Serve(h Handler) error {
 			go func() {
 				defer wg.Done()
 				defer func() { <-slots }()
-				serveOne(conn, h)
+				serveOne(conn, handler)
 			}()
 		default:
 			conn.Close()
 		}
 	}
 }
+
+type consoleHandler func(firewall.Request) (firewall.Reply, error)
+
+func (f consoleHandler) Handle(q firewall.Request) (firewall.Reply, error) { return f(q) }
 
 type Client struct{}
 

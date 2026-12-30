@@ -124,7 +124,7 @@ func (k *Kernel) handoffBatch(mode string, r record, now int64) (string, error) 
 			}
 		}
 	}
-	script, err := build(clean, r.Snapshot, k.Ports, now, k.Panel)
+	script, err := k.logging().build(clean, r.Snapshot, k.Ports, now, k.Panel)
 	if err != nil {
 		return "", err
 	}

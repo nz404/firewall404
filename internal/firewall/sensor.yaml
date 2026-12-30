@@ -1,0 +1,50 @@
+%YAML 1.1
+---
+default-log-dir: .
+default-rule-path: .
+rule-files:
+  - active.rules
+threshold-file: exceptions.config
+vars:
+  address-groups:
+    HOME_NET: "[10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7]"
+    EXTERNAL_NET: "any"
+    HTTP_SERVERS: "$HOME_NET"
+    DNS_SERVERS: "$HOME_NET"
+    SMTP_SERVERS: "$HOME_NET"
+    SQL_SERVERS: "$HOME_NET"
+    TELNET_SERVERS: "$HOME_NET"
+  port-groups:
+    HTTP_PORTS: "[80,8080,8000,8008,8888]"
+    SHELLCODE_PORTS: "!80"
+    ORACLE_PORTS: 1521
+    SSH_PORTS: 22
+unix-command:
+  enabled: no
+stats:
+  enabled: no
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: unix_dgram
+      filename: events.sock
+      types:
+        - alert
+stream:
+  inline: auto
+  checksum-validation: no
+pcap:
+  - interface: default
+    checksum-checks: no
+    promisc: no
+nfq:
+  mode: accept
+  fail-open: false
+mpm-algo: ac
+threading:
+  detect-thread-ratio: 0.5

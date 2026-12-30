@@ -32,7 +32,10 @@ func (d disk) Load() (record, error) {
 }
 
 func (d disk) Save(r record) error {
-	dir := filepath.Dir(string(d))
+	return saveJSON(string(d), r)
+}
+func saveJSON(path string, r any) error {
+	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".state-*")
 	if err != nil {
 		return err
@@ -46,7 +49,7 @@ func (d disk) Save(r record) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(name, string(d)); err != nil {
+	if err = os.Rename(name, path); err != nil {
 		return err
 	}
 	parent, err := os.Open(dir)

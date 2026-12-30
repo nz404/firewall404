@@ -5,13 +5,19 @@ const netForm = $('netForm');
 const editable = (link) => admin() && !state.pending && link && link.Name !== 'lo' &&
   (link.Owner === 'Firewall 404' || $('override').checked);
 
-async function reviewNetwork(change, backup) {
+async function reviewNetwork(change) {
+  return reviewChange('network/preview', 'network/apply', {network: change},
+    tr('Terapkan perubahan jaringan', 'Apply network changes'));
+}
+
+async function reviewChange(previewPath, applyPath, body, title) {
   const revision = state.revision;
-  const body = { network: change, revision };
-  if (backup) Object.assign(body, { rules: backup.rules, aliases: backup.aliases, version: 4 });
-  const preview = await api(backup ? 'restore/preview' : 'network/preview', body);
+  body.revision = revision;
+  const preview = await api(previewPath, body);
   const dialog = $('netReview');
-  $('netPreview').textContent = preview.script;
+  $('geoReviewCredit').hidden = !preview.script?.includes('DB-IP Lite');
+  $('netPreview').textContent = (preview.comparison ?
+    archiveDiff(preview.comparison.before, preview.comparison.after) + '\n\n' : '') + preview.script;
   dialog.returnValue = '';
   const decision = new Promise(resolve => {
     dialog.onclose = () => resolve(dialog.returnValue === 'apply');
@@ -19,9 +25,9 @@ async function reviewNetwork(change, backup) {
   dialog.showModal();
   if (!await decision) return;
   if (revision !== state.revision) throw Error(tr('Revisi berubah atau menunggu konfirmasi. Muat ulang.'));
-  change.proof = preview.proof;
-  const title = backup ? tr('Pulihkan rule dan jaringan', 'Restore rules and network') : tr('Terapkan perubahan jaringan', 'Apply network changes');
-  await secure(backup ? 'restore' : 'network/apply', body, title);
+  if (body.network) body.network.proof = preview.proof;
+  if (preview.zoneProof) body.zoneProof = preview.zoneProof;
+  await secure(applyPath, body, title);
   await load();
   $('pending').scrollIntoView({ block: 'start' });
 }
@@ -96,6 +102,27 @@ function drawNetwork() {
   netForm.hidden = true;
   $('overrideWarning').hidden = !$('override').checked;
   for (const b of $('netTabs').children) b.setAttribute('aria-pressed', String(category === b.dataset.view));
+  $('inventoryPanel').hidden = ['Zones', 'Services', 'Protection', 'WireGuard', 'GeoIP', 'MultiWAN', 'HA', 'Routing', 'Inspection', 'Shaping'].includes(category);
+  $('servicePanel').hidden = category !== 'Services' || !admin();
+  $('protectionPanel').hidden = category !== 'Protection' || !admin();
+  $('zonePanel').hidden = category !== 'Zones';
+  $('wgPanel').hidden = category !== 'WireGuard' || !admin();
+  $('geoPanel').hidden = category !== 'GeoIP' || !admin();
+  $('wanPanel').hidden = category !== 'MultiWAN' || !admin();
+  $('shapePanel').hidden = category !== 'Shaping' || !admin();
+  $('inspectionPanel').hidden = category !== 'Inspection' || !admin();
+  $('haPanel').hidden = category !== 'HA' || !admin();
+  $('routingPanel').hidden = category !== 'Routing' || !admin();
+  if (category === 'HA') return admin() && run(drawHA)();
+  if (category === 'Routing') return admin() && run(drawRouting)();
+  if (category === 'Inspection') return admin() && run(drawInspection)();
+  if (category === 'Shaping') return admin() && run(drawShaping)();
+  if (category === 'MultiWAN') return admin() && run(drawMultiWAN)();
+  if (category === 'GeoIP') return admin() && drawGeo();
+  if (category === 'WireGuard') return admin() && run(drawWireGuard)();
+  if (category === 'Protection') return admin() && run(drawProtection)();
+  if (category === 'Services') return admin() && drawServices();
+  if (category === 'Zones') return drawZones();
   const add = $('netAdd');
   add.replaceChildren();
   const canSelect = inventory.Links.some(editable);

@@ -22,6 +22,7 @@ import (
 	"firewall404/internal/control"
 	"firewall404/internal/firewall"
 	"firewall404/internal/identity"
+	"firewall404/internal/packetlog"
 	"firewall404/internal/panel"
 	"firewall404/internal/policy"
 )
@@ -44,6 +45,8 @@ func directory(path string, gid int, mode os.FileMode) error {
 }
 
 func run() error {
+	importKeys := flag.Bool("import-wg-keys", false, "merge decrypted WireGuard keys from stdin while stopped")
+	stage := flag.Bool("prepare-access", false, "stage reviewed access for the activation helper")
 	setup := flag.Bool("configure", false, "configure panel access")
 	initState := flag.Bool("init", false, "inisialisasi jurnal kosong untuk instalasi baru dan keluar")
 	cutover := flag.Bool("cutover", false, "peralihan satu kali dengan konfirmasi console")
@@ -55,11 +58,11 @@ func run() error {
 		return errors.New("daemon perlu UID 0")
 	}
 	syscall.Umask(0077)
-	if *setup {
+	if *setup || *stage {
 		if flag.NFlag() != 1 {
 			return errors.New("use -configure alone")
 		}
-		return configure(os.Getenv("FIREWALL404_SETUP_SSH"))
+		return configure(os.Getenv("FIREWALL404_SETUP_SSH"), *stage)
 	}
 	dir := filepath.Dir(identity.State)
 	if err := directory(dir, 0, 0700); err != nil {
@@ -73,13 +76,23 @@ func run() error {
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return errors.New("daemon lain aktif")
 	}
+	if *importKeys {
+		if flag.NFlag() != 1 {
+			return errors.New("use -import-wg-keys alone")
+		}
+		return firewall.ImportWGKeys(filepath.Join(dir, "wireguard.keys"), os.Stdin)
+	}
 	if *initState {
-		f, err := os.OpenFile(identity.State, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		f, err := os.CreateTemp(dir, ".initial-*")
 		if err != nil {
 			return err
 		}
+		defer os.Remove(f.Name())
 		err = json.NewEncoder(f).Encode(policy.Snapshot{Format: 1, Backend: "auto", Revision: strings.Repeat("0", 32), Rules: []policy.Rule{}})
-		return errors.Join(err, f.Sync(), f.Close())
+		if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+			return err
+		}
+		return os.Link(f.Name(), identity.State)
 	}
 	st, err := os.Lstat(identity.State)
 	if err != nil {
@@ -110,6 +123,12 @@ func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	kernel := firewall.NewKernel(ports)
+	if !*cutover {
+		kernel.Packets, err = packetlog.Open(ctx)
+		if err != nil {
+			log.Printf("Live log unavailable (NFLOG group %d): %v", packetlog.Group, err)
+		}
+	}
 	kernel.Panel, err = panel.Environment()
 	if err != nil {
 		return err
