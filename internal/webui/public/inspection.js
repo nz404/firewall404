@@ -59,7 +59,7 @@ async function drawInspection() {
     report = result;
     badge.textContent = result.Running ? tr('Aktif','Running') : saved ? tr('Periksa status','Check status') : tr('Nonaktif','Off');
     badge.className = 'badge '+(result.Running ? 'active' : 'off');
-    status.replaceChildren(el('strong',result.Version || tr('Pasang Suricata 8 secara terpisah.','Install Suricata 8 separately.')),
+    status.replaceChildren(el('strong',result.Version || tr('Pasang Suricata 8 dengan sudo firewall404-activate --modules (2).','Run sudo firewall404-activate --modules and select 2 for Suricata 8.')),
       el('p',result.CPUs+' CPU · '+result.AvailableMB+' MiB '+tr('tersedia','available')+' · ET Open · '+result.Rules+' '+tr('rule','rules')+
       (result.Updated ? ' · '+new Date(result.Updated).toLocaleString() : '')));
     if (result.Low) status.append(el('strong',tr('Sumber daya rendah. Disarankan 2 CPU dan 2 GiB RAM bebas atau lebih.','Low resources. Allow at least 2 CPUs and 2 GiB free RAM.')));

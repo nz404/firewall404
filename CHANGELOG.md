@@ -6,6 +6,8 @@ All notable changes to Firewall 404 are documented here. The format follows [Kee
 
 ### Added
 
+- Select optional gateway software in the activation wizard. Check compatibility before installation and require separate consent for the verified FRR repository.
+- Display build provenance, access details, service health and recovery commands after activation. Existing installations can use `sudo firewall404-activate --modules`.
 - Group interfaces into WAN, LAN, DMZ and custom zones. Preview rules and policies for traffic between zones before applying them.
 - View interface traffic, system resources and service health on the dashboard. Administrators can inspect active connections, filter the live packet log and draft a rule from a log entry.
 - Configure DHCPv4 and DNS forwarding with dnsmasq on selected LAN and DMZ interfaces.

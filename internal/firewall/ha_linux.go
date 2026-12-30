@@ -135,7 +135,7 @@ func (p *pairState) check(h *policy.HA) error {
 	}
 	for _, name := range []string{keepBinary, ctBinary} {
 		if _, err := os.Stat(name); err != nil {
-			return fmt.Errorf("install optional package for %s", name)
+			return fmt.Errorf("missing %s. Run sudo firewall404-activate --modules (5 6)", name)
 		}
 	}
 	dir, err := os.MkdirTemp("", "f404-check-")

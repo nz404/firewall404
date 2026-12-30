@@ -209,6 +209,9 @@ func (m *services) preview(s *policy.Services) (string, error) {
 		err := cmd.Run()
 		cancel()
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return "", errors.New("dnsmasq unavailable. Run sudo firewall404-activate --modules (4)")
+			}
 			return "", fmt.Errorf("dnsmasq configuration check failed: %w", err)
 		}
 	}

@@ -147,6 +147,8 @@ The package includes `/usr/share/doc/firewall404/THIRD-PARTY-NOTICES.txt` genera
 
 ## Activate
 
+First activation offers a [numbered software menu](docs/installation.md). Choose FRR 10, Suricata 8, WireGuard, DNS/DHCP, Keepalived or conntrackd. Enter skips installation, and `7` installs all compatible modules. The installer asks separately before using an official FRR repository. Existing installations can use `sudo firewall404-activate --modules` without restarting the firewall. Keep console access until a second SSH login and the dashboard work.
+
 ```bash
 sudo firewall404-activate
 ```
@@ -198,7 +200,7 @@ HA starts off, including after an upgrade. It supports two Linux gateways and on
 
 Use the distribution security updates for [Keepalived](https://keepalived.org/download/) and [conntrackd](https://conntrack-tools.netfilter.org/manual.html). Both projects use GPL-2.0-or-later. See the source notices in the Debian packages under `/usr/share/doc/keepalived/copyright` and `/usr/share/doc/conntrackd/copyright`. Debian 13 lists [Keepalived 1:2.3.3-1](https://packages.debian.org/trixie/keepalived) and [conntrackd 1:1.4.8-2](https://packages.debian.org/trixie/conntrackd). Ubuntu 26.04 lists [Keepalived 1:2.3.4-1](https://packages.ubuntu.com/en/resolute/amd64/keepalived) and [conntrackd 1:1.4.9-1](https://packages.ubuntu.com/en/resolute/conntrackd). HA reuses the existing [kernel WireGuard and Go libraries](docs/wireguard.md). It requires no feed, account, subscription, new Go module or mandatory package.
 
-Install the optional `keepalived` and `conntrackd` packages only on dedicated gateways. Do not enable their distribution services alongside this module. Check for existing instances, custom sockets and conflicting ports first. The daemon checks standard instance paths, generates private configurations, validates Keepalived and manages its own children. It leaves system configuration files untouched. An existing custom instance may evade detection. Avoid mixing these deployments. HA manages only its own `inet firewall404_ha` guard table and its leased address.
+On dedicated gateways run `sudo firewall404-activate --modules` and choose `5 6` for Keepalived and conntrackd. Do not enable their distribution services alongside this module. Check for existing instances, custom sockets and conflicting ports first. The daemon checks standard instance paths, generates private configurations, validates Keepalived and manages its own children. It leaves system configuration files untouched. An existing custom instance may evade detection. Avoid mixing these deployments. HA manages only its own `inet firewall404_ha` guard table and its leased address.
 
 ### Set up a pair
 
@@ -242,17 +244,17 @@ Expect an ESTABLISHED flow on B, successful echoes on the same connection after 
 
 ## Optional dynamic routing with FRR
 
-Dynamic routing starts off on new installations and upgrades. Firewall 404 does not install FRR, download routing data, open firewall ports or enable IP forwarding automatically. A gateway administrator chooses the peers and networks. The module uses IPv4 unicast BGP and OSPFv2 on numbered interfaces in active zones. It does not configure BGP multihop, OSPFv3, authentication or redistribution.
+Dynamic routing starts off on new installations and upgrades. Installing FRR through the wizard leaves dynamic routing off. Firewall 404 does not open firewall ports or enable IP forwarding automatically. A gateway administrator chooses the peers and networks. The module uses IPv4 unicast BGP and OSPFv2 on numbered interfaces in active zones. It does not configure BGP multihop, OSPFv3, authentication or redistribution.
 
 ### Packages and coexistence
 
 [FRRouting](https://docs.frrouting.org/en/latest/index.html) is distributed under GPLv2. Use the FRR 10 series. See [upstream releases](https://github.com/FRRouting/frr/releases), including 10.7.0, and install the current security updates from your distribution. The VM test used [Debian 13](https://packages.debian.org/en/stable/frr) package `10.3-3+deb13u1`. [Ubuntu 26.04](https://packages.ubuntu.com/en/resolute/frr) lists `10.5.1-1ubuntu4.1` for amd64. Package versions vary by architecture. There is no feed, subscription or new Go library.
 
-Use `apt-cache policy frr` first. On a dedicated lab VM, `sudo apt install frr` installs the optional binaries in `/usr/lib/frr` along with the frr account. The distributor may start its own FRR service. Check `systemctl status frr` and `/etc/frr` before proceeding. On a fresh dedicated VM only, disable the unused stock instance with `sudo systemctl disable --now frr.service`. Never stop an existing router to try this module. Use another VM if the host already uses FRR.
+Select `1` in `sudo firewall404-activate --modules`. The wizard checks for FRR 10, protects existing configurations and masks a newly installed stock unit. See the [source and architecture matrix](docs/installation.md#host-checks-and-availability).
 
 The daemon rejects detected stock FRR sockets, PID files or other FRR processes in the same network namespace. It generates isolated configs, PID files, private VTY sockets and a Zebra socket below `/run/firewall404-routing`. It leaves `/etc/frr` and stock services alone. A packaged deployment uses transient [systemd](https://github.com/systemd/systemd/blob/main/LICENSES/README.md) services with fixed arguments for FRR, which requests CAP_SYS_ADMIN on Debian. The firewall daemon's own capability bounding set stays unchanged. The routing processes use FRR's privilege drop, with TCP management disabled. Use trusted routing links and restrict TCP 179 and IP protocol 89 to the intended neighbors. On WAN, check the existing zone policy before expecting adjacency.
 
-**Ubuntu AppArmor.** Before enabling routing on a dedicated gateway, check the `bgpd` and `ospfd` profiles. The Ubuntu 26.04 profiles can deny access to `/run/firewall404-routing` even when Unix permissions are correct. Review [the additional rules](deploy/apparmor/frr-local) and the [Ubuntu AppArmor guide](https://documentation.ubuntu.com/server/how-to/security/apparmor/). If your profiles include the corresponding local files, merge the rules once into `/etc/apparmor.d/local/bgpd` and `/etc/apparmor.d/local/ospfd`, preserving existing entries. Reload each parent profile with `sudo apparmor_parser -r /etc/apparmor.d/bgpd` and `sudo apparmor_parser -r /etc/apparmor.d/ospfd`. Leave enforcement enabled. Only the disposable CI runner adds these permissions automatically.
+**Ubuntu AppArmor.** With a new FRR installation the wizard can extend unused local includes for the private runtime directory. For a custom profile, review [the private path rules](deploy/apparmor/frr-local) and the [Ubuntu AppArmor guide](https://ubuntu.com/server/docs/how-to/security/apparmor/). Leave enforcement enabled.
 
 ### Configure a gateway
 
@@ -283,7 +285,7 @@ Off is the default on new installations and upgrades. The firewall packages do n
 
 - [Suricata](https://suricata.io/download/) is [GPLv2](https://github.com/OISF/suricata/blob/main/COPYING). This integration targets Linux Suricata 8 at `/usr/bin/suricata` with PCAP for IDS and NFQ for IPS. The VM test used upstream 8.0.9 from [Debian 13 trixie-backports](https://packages.debian.org/trixie-backports/suricata), package `1:8.0.9-2~bpo13+1`. [Ubuntu 26.04 Universe](https://packages.ubuntu.com/resolute/suricata) lists `1:8.0.3-1`. Check your architecture and install current security updates. [OISF reports Suricata 7 end of life](https://suricata.io/2026/12/15/suricata-8-0-9-released/).
 - [Emerging Threats Open](https://community.emergingthreats.net/t/frequently-asked-questions/56) is free without an account. The official [8.0 archive](https://rules.emergingthreats.net/open/suricata-8.0.0/emerging.rules.tar.gz) contains multiple licenses. The selected rules use the BSD range 2000000 through 2799999 documented in its LICENSE and rule headers. The package contains no ET signatures. Preserve the upstream notices if redistributing rules.
-- Install separately on a test gateway. For Debian with trixie-backports already configured, run `sudo apt install -t trixie-backports suricata`. For Ubuntu 26.04 with Universe enabled, run `sudo apt install suricata`. Package installation may start a separate distribution service. Inspect it first to avoid duplicate capture. Ensure a non-root system user and group named `suricata` exist. Use `suricata --build-info` to check NFQueue support. The service sandbox allows AF_PACKET for capture.
+- Use `sudo firewall404-activate --modules` and select `2` for Suricata 8. Availability depends on enabled repositories. The installer does not start the stock sensor.
 - Check CPU and available memory before enabling. The panel warns below two logical CPUs or 2048 MiB of available RAM. These are planning thresholds. Mixed IDS and IPS use two processes, and rule validation temporarily needs more memory. Watch the host under normal load.
 
 ### Operation
@@ -422,7 +424,7 @@ Zone filtering starts **off**, including after an upgrade. No interface is assig
 
 Both services start **off**, including after upgrade. Firewall 404 uses [dnsmasq](https://thekelleys.org.uk/dnsmasq/docs/dnsmasq-man.html) because one small dependency supports DHCP leases, DNS caching, host overrides and forwarding. Kea would need a separate DNS resolver for this use case.
 
-1. Install the optional executable at `/usr/sbin/dnsmasq`. On Debian or Ubuntu run `sudo apt-get install dnsmasq-base`. Keep existing DNS and DHCP configuration intact. Check for competing servers first.
+1. Run `sudo firewall404-activate --modules` and choose `4` for DNS and DHCP. Keep existing DNS and DHCP configuration intact. Check for competing servers first.
 2. Confirm the interface has a stable IPv4 address. Assign it to LAN or DMZ and confirm zone filtering. Open **Network → DHCP & DNS** as an administrator.
 3. Select DHCP, DNS or both. Enter the interface address with prefix, DHCP range, gateway and client DNS addresses. Add reservations outside the pool. For DNS, choose upstream IPv4 servers and optional host records.
 4. Review the generated configuration and filter rules. Apply, test from another client and confirm within 120 seconds. Clear all checkboxes and repeat the review to stop the services.
@@ -564,7 +566,7 @@ sudo systemctl start firewall404
 
 ## Uninstall
 
-Run `sudo bash uninstall.sh` from the checkout, or use `sudo apt remove firewall404` or `sudo dnf remove firewall404`. Resolve pending changes first. The helper backs up the original environment file. State, the system account and active kernel rules remain. Plan how to maintain access before rebooting.
+Run `sudo firewall404-uninstall` or `sudo bash uninstall.sh` from the checkout, or use `sudo apt remove firewall404` or `sudo dnf remove firewall404`. Resolve pending changes first. The helper backs up the original environment file. State, the system account and active kernel rules remain. Plan how to maintain access before rebooting.
 
 ## Troubleshooting
 

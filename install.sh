@@ -42,10 +42,122 @@ while (($#)); do
 done
 
 if [[ $source_build == yes ]]; then
+    (( EUID != 0 )) || die "Run --source without sudo. Only installation needs root."
     [[ -z $verify_file && -z $fingerprint ]] || die "Do not combine --source with release verification"
 else
     [[ -n $fingerprint ]] || die "Supply --fingerprint with the publisher fingerprint verified independently"
-    command -v gpg >/dev/null || die "Install GnuPG first"
+    if [[ -n $verify_file ]]; then command -v gpg >/dev/null || die "Verification needs gpg"; fi
+fi
+
+if [[ -z $verify_file ]]; then
+# BEGIN packaged host check
+# Also used as the native package pre-install script. No writes or network.
+check_host() {
+    local ID='' VERSION_ID='' VERSION_CODENAME='' major kernel init
+    [[ $(uname -s) == Linux && -r /etc/os-release ]] || die "Unsupported distro: Linux with /etc/os-release required"
+    # shellcheck source=/dev/null
+    . /etc/os-release
+    [[ $VERSION_ID =~ ^[0-9]+([.][0-9]+)*$ ]] || die "Unsupported distro: missing or invalid VERSION_ID"
+    major=${VERSION_ID%%.*}
+    case "$ID" in
+        debian) (( major >= 11 )) || die "Unsupported distro: Debian $VERSION_ID (APT 2.2 required)"
+            format=deb; manager=apt-get ;;
+        ubuntu) (( major >= 22 )) || die "Unsupported distro: Ubuntu $VERSION_ID (APT 2.2 required)"
+            format=deb; manager=apt-get ;;
+        rocky|almalinux|rhel|centos|ol|fedora)
+            (( major >= 8 )) || die "Unsupported distro: $ID $VERSION_ID (DNF required)"
+            format=rpm; manager=dnf ;;
+        *) die "Unsupported distro: $ID $VERSION_ID (need APT or DNF on a supported Linux release)" ;;
+    esac
+    case $(uname -m) in
+        x86_64|amd64) arch=amd64; rpm_arch=x86_64 ;;
+        aarch64|arm64) arch=arm64; rpm_arch=aarch64 ;;
+        *) die "Unsupported distro architecture: $(uname -m). Need x86_64 or aarch64" ;;
+    esac
+    kernel=$(uname -r)
+    if ! [[ $kernel =~ ^([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] < 4 || (BASH_REMATCH[1] == 4 && BASH_REMATCH[2] < 18) )); then
+        die "Unsupported kernel $kernel: nftables NAT requires Linux 4.18 or newer"
+    fi
+    [[ -d /run/systemd/system && -r /proc/1/comm && $(< /proc/1/comm) == systemd ]] ||
+        die "Unsupported distro: systemd must be PID 1"
+    command -v systemctl >/dev/null || die "Unsupported distro: missing systemctl"
+    init=$(systemctl show --value -p Version) || die "Unable to contact systemd"
+    [[ $init =~ ^[0-9]+ ]] || die "Unable to determine systemd version"
+    (( BASH_REMATCH[0] >= 239 )) || die "Unsupported systemd version $init. Need 239 or newer."
+    command -v "$manager" >/dev/null || die "Unsupported distro: missing $manager"
+    if [[ $format == deb ]]; then
+        command -v dpkg >/dev/null || die "Unsupported distro: missing dpkg"
+        [[ $(dpkg --print-architecture) == "$arch" ]] || die "Unsupported distro: incompatible dpkg architecture (need $arch)"
+    else
+        command -v rpm >/dev/null || die "Unsupported distro: missing rpm"
+        [[ $(rpm --eval '%{_arch}') == "$rpm_arch" ]] || die "Unsupported distro: incompatible RPM architecture (need $rpm_arch)"
+    fi
+    printf 'Host: %s %s, %s, Linux %s, systemd %s\n' "$ID" "$VERSION_ID" "$arch" "$kernel" "$init"
+    distro=$ID
+    release=$VERSION_ID
+    codename=$VERSION_CODENAME
+    export distro release codename
+}
+check_host
+# END packaged host check
+as_root=()
+if (( EUID != 0 )); then
+    command -v sudo >/dev/null || die "Run from an account with sudo access"
+    as_root=(sudo)
+fi
+
+# A successful metadata refresh is required before diagnosing a missing package.
+core_dependencies() {
+    local name info candidate_re='Candidate:[[:space:]]+[^[:space:](]'
+    local -a required=(nftables bash systemd util-linux coreutils sed grep) missing=() bootstrap=()
+    if [[ $format == deb ]]; then
+        required+=(iptables iproute2)
+        command -v apt-cache >/dev/null || die "Unsupported distro: missing apt-cache"
+        "${as_root[@]}" apt-get -o APT::Update::Error-Mode=any update ||
+            die "APT repository refresh failed. Check network, sources and signatures."
+    else
+        required+=(iptables-nft iproute gawk)
+        "${as_root[@]}" dnf -q --refresh --setopt='*.skip_if_unavailable=False' makecache ||
+            die "DNF repository refresh failed. Check network, sources and signatures."
+    fi
+    if [[ $source_build == no ]]; then
+        if ! command -v curl >/dev/null; then bootstrap+=(curl); fi
+        if [[ ! -s /etc/ssl/certs/ca-certificates.crt && ! -s /etc/pki/tls/certs/ca-bundle.crt ]]; then bootstrap+=(ca-certificates); fi
+        if ! command -v gpg >/dev/null; then
+            if [[ $format == deb ]]; then bootstrap+=(gpg); else bootstrap+=(gnupg2); fi
+        fi
+    else
+        for name in make git; do
+            command -v "$name" >/dev/null || bootstrap+=("$name")
+        done
+        if ! command -v go >/dev/null; then
+            if [[ $format == deb ]]; then bootstrap+=(golang-go); else bootstrap+=(golang); fi
+        fi
+    fi
+    for name in "${required[@]}" "${bootstrap[@]}"; do
+        if [[ $format == deb ]]; then
+            info=$(LC_ALL=C apt-cache policy "$name") || die "APT repository query failed for $name"
+            [[ $info =~ $candidate_re ]] || missing+=("$name")
+        else
+            if rpm -q "$name" >/dev/null 2>&1; then continue; fi
+            if ! info=$(LC_ALL=C "${as_root[@]}" dnf -q --cacheonly list --available "$name" 2>&1); then
+                case $info in
+                    *"No matching"*|*"No matches"*) missing+=("$name") ;;
+                    *) die "DNF repository query failed for $name: $info" ;;
+                esac
+            fi
+        fi
+    done
+    (( ${#missing[@]} == 0 )) || die "Unsupported distro: missing core packages: ${missing[*]}"
+    if (( ${#bootstrap[@]} )); then
+        if [[ $format == deb ]]; then
+            "${as_root[@]}" apt-get --no-remove install -y "${bootstrap[@]}"
+        else
+            "${as_root[@]}" dnf install -y "${bootstrap[@]}"
+        fi
+    fi
+}
+core_dependencies
 fi
 
 work=$(mktemp -d /tmp/firewall404-install.XXXXXXXX)
@@ -79,28 +191,7 @@ if [[ -n $verify_file ]]; then
     exit 0
 fi
 
-[[ -r /etc/os-release && -d /run/systemd/system ]] || die "Linux with systemd is required"
-# shellcheck source=/dev/null
-. /etc/os-release
-case " ${ID:-} ${ID_LIKE:-} " in
-    *" debian "*|*" ubuntu "*) format=deb; manager=apt-get ;;
-    *" rhel "*|*" centos "*|*" rocky "*|*" almalinux "*|*" fedora "*) format=rpm; manager=dnf ;;
-    *) die "Unsupported Linux distribution: ${ID:-unknown}" ;;
-esac
-case $(uname -m) in
-    x86_64|amd64) arch=amd64; rpm_arch=x86_64 ;;
-    aarch64|arm64) arch=arm64; rpm_arch=aarch64 ;;
-    *) die "Unsupported CPU: $(uname -m)" ;;
-esac
-command -v "$manager" >/dev/null || die "Missing $manager"
-as_root=()
-if (( EUID != 0 )); then
-    command -v sudo >/dev/null || die "Run from an account with sudo access"
-    as_root=(sudo)
-fi
-
 if [[ $source_build == yes ]]; then
-    (( EUID != 0 )) || die "Run --source without sudo. Only installation needs root."
     cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
     for tool in go make git; do
         command -v "$tool" >/dev/null || die "Missing $tool"

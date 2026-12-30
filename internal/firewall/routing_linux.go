@@ -323,7 +323,7 @@ func (m *routerState) review(r *policy.Routing) (string, error) {
 	}
 	version := frrVersion()
 	if version == "" {
-		return "", errors.New("install optional FRR 10 under /usr/lib/frr")
+		return "", errors.New("FRR 10 unavailable. Run sudo firewall404-activate --modules (1)")
 	}
 	configs, err := routingConfig(r)
 	if err != nil {
@@ -482,7 +482,7 @@ func (m *routerState) set(r *policy.Routing) (err error) {
 		return err
 	}
 	if frrVersion() == "" {
-		return errors.New("FRR 10 unavailable")
+		return errors.New("FRR 10 unavailable. Run sudo firewall404-activate --modules (1)")
 	}
 	if err = m.conflicts(); err != nil {
 		return err

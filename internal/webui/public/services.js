@@ -19,6 +19,7 @@ function serviceError(message) {
     'invalid host name': 'Nama host tidak valid.',
     'service address mismatch': 'Alamat tidak cocok dengan interface aktif.',
     'local DNS forwarder refused': 'Alamat lokal tidak dapat menjadi penerus DNS.',
+    'dnsmasq unavailable. Run sudo firewall404-activate --modules (4)': 'Pasang dnsmasq dengan sudo firewall404-activate --modules (4).',
     'dnsmasq stopped': 'dnsmasq berhenti.',
   };
   return messages[message.replace(/^daemon: /, '')] || message;

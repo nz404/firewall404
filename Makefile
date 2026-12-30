@@ -30,6 +30,8 @@ test:
 	go vet ./...
 	CGO_ENABLED=0 GOOS=linux GOARCH="$$ARCH" go vet ./...
 	bash -n deploy/activate.sh
+	bash -n deploy/modules.sh
+	bash test/packaging/activation.sh
 	bash -n deploy/safe.sh
 	bash -n install.sh
 	bash -n uninstall.sh

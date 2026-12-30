@@ -17,7 +17,7 @@ async function drawRouting() {
     badge.textContent = result.Running ? tr('Aktif','Running') : saved ? tr('Periksa status','Check status') : tr('Nonaktif','Off');
     const bar = el('div','');
     bar.className = 'bar';
-    bar.append(el('strong',result.Version || tr('Pasang FRR 10 secara terpisah.','Install FRR 10 separately.')),
+    bar.append(el('strong',result.Version || tr('Pasang FRR 10 dengan sudo firewall404-activate --modules (1).','Run sudo firewall404-activate --modules and select 1 for FRR 10.')),
       action(tr('Segarkan','Refresh'),refresh));
     status.replaceChildren(bar);
     if (result.Error) status.append(el('p',result.Error));

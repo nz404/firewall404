@@ -6,6 +6,8 @@ Use a supported Debian or RPM package, systemd, nftables and iptables-nft. Keep 
 
 ## 2. Install and activate
 
+See [host checks and optional software](installation.md). The native packages declare core dependencies. First setup offers a numbered menu. On an existing host use `sudo firewall404-activate --modules` to add optional software without rerunning the access wizard. Declining an upstream FRR source leaves it unused.
+
 Install the package matching your architecture from a verified release. The package creates the system account and state directories and installs vendor units. It leaves activation to the operator. On a new host run `sudo firewall404-activate`. Use `--ssh-port PORT` for an additional port on first activation. Confirm the detected SSH listeners before proceeding.
 
 Enter at least 8 characters and at most 72 UTF-8 bytes for the admin password. Select a mode, an unused TCP port from 1024 to 65535 and a client allowlist. The wizard prefers 8443 if available. Review the detected SSH client or enter comma-separated IPs and networks manually. Start with an individual client IP, a private network or an SSH tunnel. To grant access to a public network, first enroll every administrator in 2FA. Run `sudo firewall404-activate --access` again. For a wildcard bind or a public network grant, choose `2` to acknowledge the exposure warning. The final review requires `1` to save. Enter cancels either prompt.

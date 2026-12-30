@@ -104,7 +104,7 @@ func (e *Engine) sensorRequest(q Request) (Reply, error) {
 	info := sensorInfo()
 	if q.Op == "inspection/update" {
 		if info.Version == "" || m.dir == "" || e.current.Pending != nil {
-			return Reply{}, errors.New("install Suricata 8 and finish pending changes first")
+			return Reply{}, errors.New("finish pending changes and run sudo firewall404-activate --modules (2) for Suricata 8")
 		}
 		if time.Now().Before(m.manual) {
 			return Reply{}, errors.New("wait before requesting another ET update")
@@ -149,7 +149,7 @@ func (e *Engine) reviewInspection(z *policy.ZoneConfig) (string, error) {
 	}
 	info := sensorInfo()
 	if info.Version == "" {
-		return "", errors.New("install optional Suricata 8 at /usr/bin/suricata")
+		return "", errors.New("Suricata 8 unavailable. Run sudo firewall404-activate --modules (2)")
 	}
 	if u, err := user.Lookup("suricata"); err != nil || u.Uid == "0" {
 		return "", errors.New("create a non-root suricata system account")

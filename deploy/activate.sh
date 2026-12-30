@@ -6,7 +6,18 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 die() { printf 'Firewall 404: %s\n' "$*" >&2; exit 1; }
 (( EUID == 0 )) || die "Run as root"
-[[ -d /run/systemd/system ]] || die "systemd is required"
+# shellcheck source=/dev/null
+source /usr/lib/firewall404/preflight.sh
+missing=()
+for tool in /usr/sbin/nft /usr/sbin/iptables-nft-save /usr/sbin/ip6tables-nft-save ss runuser flock timeout; do
+    command -v "$tool" >/dev/null || missing+=("$tool")
+done
+(( ${#missing[@]} == 0 )) || die "Unsupported distro: missing core tools: ${missing[*]}"
+/usr/sbin/nft -j list ruleset >/dev/null || die "Cannot read nftables. Check kernel nf_tables support and CAP_NET_ADMIN."
+# shellcheck source=/dev/null
+source /usr/lib/firewall404/modules.sh
+modules_only=no
+module_failure=0
 unset password again
 port=
 resume=no
@@ -15,9 +26,10 @@ case ${1:-} in
     --ssh-port)
         if [[ $# != 2 || ! $2 =~ ^[1-9][0-9]{0,4}$ ]] || (( $2 > 65535 )); then die "Invalid SSH port"; fi
         port=$2 ;;
+    --modules) [[ $# == 1 ]] || exit 2; modules_only=yes ;;
     --access) [[ $# == 1 ]] || exit 2; access=yes ;;
     --resume) [[ $# == 1 ]] || exit 2; resume=yes ;;
-    *) [[ $# == 0 ]] || die "Usage: firewall404-activate [--ssh-port PORT | --access | --resume]" ;;
+    *) [[ $# == 0 ]] || die "Usage: firewall404-activate [--ssh-port PORT | --access | --resume | --modules]" ;;
 esac
 db=/var/lib/firewall404/firewall404.db
 journal=/var/lib/firewall404d/rules.json
@@ -104,6 +116,17 @@ failed_access() {
     exit 1
 }
 
+module_scan
+if [[ $modules_only == yes ]]; then
+    [[ ! -e $rollback && ! -d $first ]] || die "Finish interrupted setup with --resume first."
+    if systemctl is-active --quiet firewall404d.service; then
+        status=$(runuser -u firewall404 -- /usr/bin/firewall404ctl status)
+        [[ $status != *'"pending":'* ]] || die "Resolve pending firewall changes first"
+    fi
+    run_modules
+    module_report
+    exit "$module_failure"
+fi
 if [[ -e $rollback ]]; then
     [[ $resume == yes ]] || die "Interrupted access change. Run firewall404-activate --resume to restore the previous listener."
     restore_access
@@ -135,6 +158,7 @@ if [[ -d $first ]]; then
         printf '%s\n' "$password" | runuser -u firewall404 -- /usr/bin/firewall404 bootstrap
     fi
     unset password
+    if [[ $resume == no ]]; then run_modules; fi
     rmdir "$first"
 elif [[ ! -e $db || ! -e $journal ]]; then
     die "Incomplete unmarked state. Restore the matching database and journal or follow deploy.md."
@@ -154,37 +178,107 @@ else
     fi
 fi
 
+# Require both running processes, the daemon control socket and a listening
+# web process. Type=exec alone does not mean the web server is ready yet.
+core_ready() {
+    local unit pid listeners
+    for unit in firewall404d.service firewall404.service; do
+        systemctl is-active --quiet "$unit" || return 1
+        [[ $(systemctl show "$unit" -p SubState --value) == running ]] || return 1
+        pid=$(systemctl show "$unit" -p MainPID --value) || return 1
+        [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
+    done
+    listeners=$(ss -H -lntp) || return 1
+    [[ $listeners == *"pid=$pid,"* ]] || return 1
+    runuser -u firewall404 -- /usr/bin/firewall404ctl status >/dev/null
+}
+
+title() {
+    local size width
+    size=$(stty size 2>/dev/null || :)
+    width=${size##* }
+    if [[ -t 1 && $width =~ ^[0-9]+$ ]] && (( 10#$width >= 95 )); then
+        cat <<'FIREWALL404'
+8888888888 d8b                                         888 888     d8888   .d8888b.      d8888
+888        Y8P                                         888 888    d8P888  d88P  Y88b    d8P888
+888                                                    888 888   d8P 888  888    888   d8P 888
+8888888    888 888d888  .d88b.  888  888  888  8888b.  888 888  d8P  888  888    888  d8P  888
+888        888 888P"   d8P  Y8b 888  888  888     "88b 888 888 d88   888  888    888 d88   888
+888        888 888     88888888 888  888  888 .d888888 888 888 8888888888 888    888 8888888888
+888        888 888     Y8b.     Y88b 888 d88P 888  888 888 888       888  Y88b  d88P       888
+888        888 888      "Y88888  "Y8888888P"  "Y888888 888 888       888   "Y8888P"        888
+FIREWALL404
+    else
+        echo 'Firewall 404'
+    fi
+}
+
+# Print only an allowlisted field, never evaluate an environment file.
+setting() {
+    local field=$1 value=''
+    if [[ -s $active ]] && grep -q "^FIREWALL404_$field=" "$active"; then
+        value=$(sed -n "s/^FIREWALL404_$field=//p" "$active")
+    else
+        value=$(sed -n "s/^FIREWALL404_$field=//p" "$config")
+    fi
+    printf '%s' "$value" | tr -d '[:cntrl:]'
+}
+
+report() {
+    local mode url fp tcp host scheme version commit
+    mode=$(setting SETUP_MODE)
+    url=$(setting SETUP_URL)
+    tcp=$(setting PORT)
+    fp=$(setting SETUP_FINGERPRINT)
+    if [[ -z $url ]]; then
+        host=$(setting HOST)
+        [[ $host != *:* ]] || host="[$host]"
+        scheme=http
+        if [[ -n $(setting TLS_CERT) ]]; then scheme=https; fi
+        url="$scheme://$host:$tcp/"
+    fi
+    version=$(/usr/bin/firewall404 --version)
+    commit=$(< /usr/share/doc/firewall404/BUILD-COMMIT)
+    core_ready || die "A core service is not ready. Check journalctl -u firewall404d -u firewall404."
+    if (( module_failure == 0 )); then title; fi
+    echo "$version | commit $commit"
+    if [[ $mode == proxy ]]; then
+        echo "Dashboard upstream: $url (open the proxy HTTPS URL)"
+    else
+        echo "Dashboard: $url"
+    fi
+    if [[ $mode == tunnel ]]; then echo "ssh -N -L 127.0.0.1:$tcp:127.0.0.1:$tcp user@server"; fi
+    echo 'Initial username: admin (existing accounts unchanged)'
+    if [[ $fp =~ ^[[:xdigit:]]{64}$ ]]; then
+        echo "Certificate SHA-256: $fp"
+    elif [[ $mode == tunnel ]]; then
+        echo 'Certificate: none, loopback over SSH'
+    elif [[ $mode == proxy ]]; then
+        echo 'Certificate: check the HTTPS certificate at the reverse proxy'
+    else
+        echo 'Certificate fingerprint: unavailable for legacy settings'
+    fi
+    echo 'Services: firewall404d active, firewall404 active'
+    echo 'Modules (installation does not turn on a feature):'
+    module_report
+    echo 'Logs: journalctl -u firewall404d -u firewall404'
+    echo 'Safe mode: sudo firewall404-safe'
+    echo 'Uninstall: sudo firewall404-uninstall'
+    echo 'Keep SSH open until a second login works. Change access with sudo firewall404-activate --access.'
+}
+
 systemctl daemon-reload
 systemctl restart firewall404d.service 9<&-
 runuser -u firewall404 -- /usr/bin/firewall404ctl status >/dev/null
 systemctl restart firewall404.service 9<&-
 sleep 2
-systemctl is-active --quiet firewall404.service || die "Web startup failed. Check journalctl -u firewall404 and run firewall404-activate --access."
+for attempt in {1..10}; do
+    if core_ready; then break; fi
+    if (( attempt == 10 )); then die "Startup failed. Check journalctl -u firewall404d -u firewall404 and firewall404-activate --access."; fi
+    sleep 1
+done
 systemctl enable firewall404d.service firewall404.service
+report
 trap - EXIT
 if [[ -e $rollback ]]; then rm -f "$rollback"; fi
-echo "Firewall 404 active. Keep your SSH session open until a second login works."
-if [[ -s $active ]]; then
-    # Never source an environment file as shell code.
-    mode=$(sed -n 's/^FIREWALL404_SETUP_MODE=//p' "$active")
-    url=$(sed -n 's/^FIREWALL404_SETUP_URL=//p' "$active")
-    fp=$(sed -n 's/^FIREWALL404_SETUP_FINGERPRINT=//p' "$active")
-    if [[ $mode == tunnel ]]; then
-        tcp=$(sed -n 's/^FIREWALL404_PORT=//p' "$active")
-        echo "ssh -N -L 127.0.0.1:$tcp:127.0.0.1:$tcp user@server"
-    fi
-    if [[ $mode == proxy ]]; then
-        echo "Proxy upstream: $url. Open your proxy's HTTPS URL."
-    elif [[ -n $url ]]; then
-        echo "Dashboard: $url"
-    fi
-    if [[ -n $fp ]]; then
-        echo "Certificate SHA-256: $fp"
-    elif [[ $mode == tunnel ]]; then
-        echo "This loopback connection uses the SSH tunnel. No panel certificate."
-    elif [[ $mode == proxy ]]; then
-        echo "Check the public HTTPS certificate on the reverse proxy."
-    fi
-fi
-echo "Initial username: admin. Existing accounts are unchanged."
-echo "Use firewall404-activate --access to run the wizard again."
+(( module_failure == 0 )) || die "Core services are running. Retry failed modules with sudo firewall404-activate --modules."
