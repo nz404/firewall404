@@ -1,6 +1,7 @@
 name: CI
 on:
   push:
+    branches: [beta]
     tags-ignore: ['v*']
   pull_request:
   workflow_call:
