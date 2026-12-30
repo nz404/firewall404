@@ -2,7 +2,7 @@
 
 All notable changes to Firewall 404 are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Historical version numbers are preserved. Release dates use UTC.
 
-## [Unreleased]
+## [2.1.0] - 2026-12-30
 
 ### Added
 
@@ -90,6 +90,6 @@ The Go services replace the legacy Node.js deployment. Finish pending changes, t
 
 [Release and packages](https://github.com/nz404/firewall404/releases/tag/v2.0.1) · [Pull request #1](https://github.com/nz404/firewall404/pull/1)
 
-[Unreleased]: https://github.com/nz404/firewall404/compare/v2.0.2...beta
+[2.1.0]: https://github.com/nz404/firewall404/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/nz404/firewall404/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/nz404/firewall404/commits/v2.0.1
