@@ -29,7 +29,9 @@ async function drawProtection() {
     const known = data.Catalog.some(c => c.url === s.url);
     return label[s.kind] + ' · ' + (known ? names[s.url.split('/').pop()] || s.url : s.url);
   }
-  panel.replaceChildren(el('h3', tr('Proteksi jaringan', 'Network protection')));
+  panel.replaceChildren();
+  const top = box('div', 'actions protectTop');
+  top.append(el('h3', tr('Mode proteksi', 'Protection modes')));
   panel.append(el('p', tr('DNS memerlukan resolver aktif di zona yang dipilih. VPN, DoH tak dikenal, dan domain baru bisa lolos.',
     'Enable gateway DNS in each selected zone. VPNs, unknown DoH providers and new domains can bypass filtering.')));
   if (state.allowlist?.split(',').some(v => v.trim().endsWith('/0')))
@@ -85,8 +87,9 @@ async function drawProtection() {
   };
   for (const item of Object.values(select)) item.onchange = update;
   update();
-  const area = (title, value, hint) => {
-    const field = box('label', '', fields);
+  fields.append(el('h4', tr('Sumber khusus dan pengecualian', 'Custom feeds and exceptions')));
+  const area = (title, value, hint, parent = fields) => {
+    const field = box('label', '', parent);
     field.append(title);
     const input = box('textarea', '', field);
     input.rows = 3;
@@ -99,8 +102,9 @@ async function drawProtection() {
     'ip https://feeds.example.org/networks.txt\nmalware https://feeds.example.org/domains.txt');
   fields.append(el('small', tr('Kategori ip, malware, phishing, ads, apps. Hanya daftar gratis yang izinnya sudah Anda periksa. Tanpa token atau parameter URL.',
     'Use ip, malware, phishing, ads or apps. Only use free sources whose terms you verified. No tokens or query parameters.')));
-  const apps = area(tr('Domain aplikasi', 'App domains'), saved.apps || [], 'app.example.org');
-  const allow = area(tr('Izinkan IP atau domain', 'Allowed IPs or domains'), saved.allow || [], 'safe.example.org');
+  const exceptions = box('div', 'protectGrid', fields);
+  const apps = area(tr('Domain aplikasi', 'App domains'), saved.apps || [], 'app.example.org', exceptions);
+  const allow = area(tr('Izinkan IP atau domain', 'Allowed IPs or domains'), saved.allow || [], 'safe.example.org', exceptions);
   const list = field => [...new Set(field.value.toLowerCase().split(/[\s,]+/).filter(Boolean))];
   async function review(p) {
     if (revision !== state.revision) throw Error(tr('Muat ulang', 'Refresh'));
@@ -128,33 +132,80 @@ async function drawProtection() {
   submit.className = 'primary';
   submit.id = 'protectReview';
   fields.append(submit);
-  const heading = box('div', 'actions');
-  heading.append(el('h3', tr('Status dan kecocokan', 'Status and matches')));
+  const heading = box('div', 'actions protectHeading');
+  const title = el('h3', tr('Status dan kecocokan', 'Status and matches'));
+  title.tabIndex = -1;
+  heading.append(title);
+  top.append(action(tr('Lihat status', 'View status'), () => {
+    title.focus({preventScroll: true});
+    heading.scrollIntoView({block: 'start'});
+  }));
   const status = box('div', 'protectFields');
+  const locale = language === 'id' ? 'id-ID' : 'en-GB';
+  function reportTable(title, columns) {
+    const table = box('table', 'protectTable', status);
+    table.createCaption().textContent = title;
+    const head = table.createTHead().insertRow();
+    for (const name of columns) {
+      const th = el('th', name);
+      th.scope = 'col';
+      head.append(th);
+    }
+    const body = table.createTBody();
+    return values => {
+      const row = body.insertRow();
+      row.className = 'protectItem';
+      return values.map((value, i) => {
+        const cell = row.insertCell();
+        cell.dataset.label = columns[i];
+        cell.textContent = value;
+        return cell;
+      });
+    };
+  }
   function render(result) {
     status.replaceChildren();
     const sources = {...label};
-    for (const f of result.Feeds) {
-      sources[f.ID] = describe(f.Source);
-      const row = box('div', 'protectItem', status);
-      row.append(el('strong', sources[f.ID]), el('span', f.Updated ? new Date(f.Updated).toLocaleString() : '—'),
-        el('span', f.Count + tr(' entri', ' entries')), el('span', f.Hits + ' hits'));
-      if (f.Failed) row.append(el('strong',
-        tr('Gagal memperbarui. Daftar lama dipertahankan jika tersedia.', 'Update failed. Keeping previous data if available.')));
-      if (f.Stale) row.append(el('strong', f.Updated ? tr('Basi', 'Stale') : tr('Belum ada data', 'No data yet')));
-    }
+    if (result.Feeds.length) {
+      const feedRow = reportTable(tr('Statistik sumber', 'Feed statistics'), [
+        tr('Sumber', 'Source'), tr('Terakhir diperbarui', 'Last updated'),
+        tr('Entri', 'Entries'), tr('Kecocokan', 'Hits'), 'Status',
+      ]);
+      for (const f of result.Feeds) {
+        sources[f.ID] = describe(f.Source);
+        const cells = feedRow([sources[f.ID], f.Updated ? new Date(f.Updated).toLocaleString(locale) : '—',
+          f.Count.toLocaleString(locale), f.Hits.toLocaleString(locale), '']);
+        const stateLabel = !f.Updated ? tr('Belum ada data', 'No data yet') :
+          f.Stale ? tr('Basi', 'Stale') : f.Failed ? tr('Pembaruan gagal', 'Update failed') : tr('Tersedia', 'Available');
+        const tag = el('span', stateLabel);
+        tag.className = 'badge ' + (f.Stale || f.Failed || !f.Updated ? 'off' : 'active');
+        cells[4].append(tag);
+        if (f.Failed) cells[4].append(el('small', tr('Gagal memperbarui. Daftar lama dipertahankan jika tersedia.',
+          'Update failed. Keeping previous data if available.')));
+      }
+    } else status.append(el('small', tr('Belum ada statistik sumber.', 'No feed statistics yet.')));
     status.append(el('small', tr('Pembaruan setiap 6 jam setelah konfirmasi. Log maksimal 256 baris selama 5 menit.',
       'Refresh every 6 hours after confirmation. Logs retain up to 256 entries for 5 minutes.')));
     if (!result.Logging) status.append(el('strong', tr('NFLOG tidak tersedia. Log IP tidak aktif.', 'NFLOG unavailable. IP logging is inactive.')));
     for (const key of ['apps','force','dot']) if (result.Hits[key]) status.append(el('small', label[key] + ' · ' + result.Hits[key] + ' hits'));
+    if (!result.Events.length) {
+      status.append(el('small', tr('Belum ada kecocokan terbaru.', 'No recent matches.')));
+      return;
+    }
+    const eventRow = reportTable(tr('Kecocokan terbaru', 'Recent matches'), [
+      tr('Waktu', 'Time'), tr('Klien', 'Client'), tr('Tujuan', 'Target'),
+      tr('Sumber', 'Source'), tr('Tindakan', 'Action'), tr('Pengecualian', 'Exception'),
+    ]);
     for (const event of result.Events) {
-      const row = box('div', 'protectItem', status);
-      for (const value of [new Date(event.Time).toLocaleTimeString(), event.Client, event.Target, sources[event.Source] || event.Source, event.Action])
-        row.append(el('span', value));
-      if (zones?.protection && !state.pending && !['force','dot'].includes(event.Source) && !saved.allow?.includes(event.Target))
-        row.append(action(tr('Izinkan', 'Allow'), async () => review({...saved, allow: [...(saved.allow || []), event.Target]})));
+      const cells = eventRow([new Date(event.Time).toLocaleTimeString(locale), event.Client, event.Target,
+        sources[event.Source] || event.Source, event.Action, '—']);
+      if (zones?.protection && !state.pending && !['force','dot'].includes(event.Source) && !saved.allow?.includes(event.Target)) {
+        const button = action(tr('Izinkan', 'Allow'), async () => review({...saved, allow: [...(saved.allow || []), event.Target]}));
+        button.setAttribute('aria-label', button.textContent + ' · ' + event.Target);
+        cells[5].replaceChildren(button);
+      }
     }
   }
-  heading.append(action(tr('Muat ulang', 'Refresh'), async () => render(await api('protection'))));
+  heading.append(action(tr('Segarkan status', 'Refresh status'), async () => render(await api('protection'))));
   render(data);
 }

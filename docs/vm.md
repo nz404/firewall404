@@ -1,4 +1,4 @@
-# Firewall 404 v2.1.0 release checks
+# Firewall 404 v2.1.1 beta checks
 
 Use disposable Linux VMs with console access, two network adapters and snapshots. Keep a second client on a different source network. Run the package checks on Debian or Ubuntu amd64 and arm64 and on an RPM-based distribution x86_64 and aarch64. Keep the primary SSH link up when testing the secondary adapter. Never run the integration tests on a production machine.
 
@@ -180,7 +180,7 @@ for arch in amd64 arm64; do
 done
 ```
 
-Check that the package version is 2.1.0 before installing. Use a candidate commit for packaging. To exercise the embedded UI with mocked HTTP responses on a Chrome workstation with Node.js 20 or later, run the following in the project root. Playwright Core (Apache-2.0) is only used for this test.
+Check that the package version is 2.1.1 before installing. After installation, compare the contents of `/usr/lib/firewall404/BUILD-COMMIT` with the output of `git rev-parse HEAD` from the checkout used for the build. Use a candidate commit for packaging. To exercise the embedded UI with mocked HTTP responses on a Chrome workstation with Node.js 20 or later, run the following in the project root. Playwright Core (Apache-2.0) is only used for this test.
 
 ```bash
 npm install --prefix bin --no-save --ignore-scripts playwright-core@1.66.1

@@ -8,22 +8,34 @@ async function drawRouting() {
   draft.areas ||= [];
   const heading = el('div',''), badge = el('span',''), status = el('div',''), learned = el('div','');
   heading.className = 'ruleTitle';
+  status.className = 'moduleStatus';
+  learned.className = 'routeReport';
   heading.append(el('h3',tr('Routing dinamis · IPv4','Dynamic routing · IPv4')),badge);
   box.replaceChildren(heading,status);
   async function refresh() {
     const result = await api('routing');
+    panelNav.availability('services/routing', Boolean(result.Version));
     if (revision !== state.revision) return;
     badge.className = 'badge '+(result.Running?'active':'off');
     badge.textContent = result.Running ? tr('Aktif','Running') : saved ? tr('Periksa status','Check status') : tr('Nonaktif','Off');
     const bar = el('div','');
     bar.className = 'bar';
     bar.append(el('strong',result.Version || tr('Pasang FRR 10 dengan sudo firewall404-activate --modules (1).','Run sudo firewall404-activate --modules and select 1 for FRR 10.')),
-      action(tr('Segarkan','Refresh'),refresh));
+      action(tr('Segarkan status','Refresh status'),refresh));
     status.replaceChildren(bar);
-    if (result.Error) status.append(el('p',result.Error));
+    if (result.Error) {
+      const warning = el('p', result.Error);
+      warning.className = 'status';
+      status.append(warning);
+    }
     learned.replaceChildren();
     for (const [key,title] of [['BGP','BGP'],['OSPF',tr('Tetangga OSPF','OSPF neighbors')],['Routes',tr('Rute yang dipelajari','Learned routes')]]) {
-      if (result[key]?.trim()) learned.append(el('h4',title),el('pre',result[key].trim()));
+      if (result[key]?.trim()) {
+        const output = el('pre', result[key].trim());
+        output.tabIndex = 0;
+        output.setAttribute('aria-label', title);
+        learned.append(el('h4',title), output);
+      }
     }
   }
   if (!zones?.enabled || state.pending) {

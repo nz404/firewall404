@@ -1,8 +1,14 @@
-# Firewall 404 v2.1.0
+# Firewall 404 v2.1.1 beta
 
-This release adds gateway features to the Go panel. Existing 2.0.x installations keep their rules and accounts. Enabling zones, local DHCP or DNS, or automatic backups requires administrator action.
+This candidate updates the embedded web panel. Upgrading from 2.1.0 requires no configuration migration. Existing 2.0.x installations keep their rules and accounts. Enabling zones, local DHCP or DNS, or automatic backups requires administrator action.
 
-## Changes
+## Panel changes since 2.1.0
+
+- Select the Firewall 404 logo to return to the dashboard. Role-aware menus and page links support keyboard navigation and reloads.
+- Review interface assignments, VPN peers, feed matches and service health in dedicated views. DHCP and DNS share one draft.
+- Use System → Backup & History for configuration comparisons and restore previews. The pending confirmation bar remains visible across pages.
+
+## Gateway features introduced in 2.1.0
 
 - Assign interfaces to WAN, LAN, DMZ or custom zones. Preview directional policies and test new connections before confirming within 120 seconds.
 - Filter and pause the live packet log. Turn on logging per rule and open a rule draft from a packet.
@@ -17,7 +23,7 @@ The signed APT and DNF channels are updated after successful Pages deployment. F
 
 Choose the DEB or RPM for your architecture and verify it against `SHA256SUMS`. Follow the installation instructions in the repository README. The optional DHCP and DNS features need the dnsmasq executable. Avoid starting a second system-wide DNS or DHCP service.
 
-Before upgrading, finish any pending changes and take an offline copy of the database, daemon state and configuration. Keep your old package and console access. Install 2.1.0, retain your configuration and run `sudo firewall404-activate --resume`. For an existing plain HTTP listener on a network interface, run `sudo firewall404-activate --access`. Check a new SSH connection and panel login before closing the original session.
+Before upgrading, finish any pending changes and take an offline copy of the database, daemon state and configuration. Keep your old package and console access. Install the 2.1.1 candidate, retain your configuration and run `sudo firewall404-activate --resume`. For an existing plain HTTP listener on a network interface, run `sudo firewall404-activate --access`. Check a new SSH connection and panel login before closing the original session.
 
 ## Recovery and compatibility
 

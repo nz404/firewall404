@@ -9,26 +9,35 @@ async function drawShaping() {
   badge.className = 'badge ' + (saved.length ? 'active' : 'off');
   heading.append(el('h3', tr('Pembatasan trafik WAN · CAKE','WAN traffic shaping · CAKE')), badge);
   const status = el('div','');
+  status.className = 'moduleStatus';
   box.replaceChildren(heading,status);
   async function refresh() {
     const report = await api('shaping');
     if (revision !== state.revision) return;
     const bar = el('div','');
     bar.className = 'bar';
-    bar.append(el('strong',tr('Dukungan kernel','Kernel support')), action(tr('Segarkan','Refresh'),refresh));
+    bar.append(el('strong',tr('Dukungan kernel','Kernel support')), action(tr('Segarkan status','Refresh status'),refresh));
     status.replaceChildren(bar);
     if (report.Modules?.length) status.append(el('small',tr('Terdeteksi','Detected') + ' · ' + report.Modules.join(', ')));
     if (report.Missing?.length) status.append(el('p', tr(
       'Modul belum terlihat. Kernel akan diperiksa saat penerapan.',
       'Some modules are not visible. The kernel will be checked during apply.') + ' ' + report.Missing.join(', ')));
-    if (report.Error) status.append(el('p',report.Error));
-    for (const row of saved) {
+    if (report.Error) {
+      const warning = el('p',report.Error);
+      warning.className = 'status';
+      status.append(warning);
+    }
+    // Keep the confirmed values separate from unsaved edits in the form.
+    for (const row of state.zones?.shaping || []) {
       const active = report.Active?.includes(row.device);
       const summary = el('div','');
       summary.className = 'actions';
       const tag = el('span', active ? tr('Aktif','Active') : tr('Periksa konfigurasi','Check configuration'));
       tag.className = 'badge ' + (active ? 'active' : 'off');
-      summary.append(el('strong',row.device),tag,el('span', 'Upload ' + row.upload + ' · Download ' + row.download + ' kbit/s'));
+      const locale = language === 'id' ? 'id-ID' : 'en-GB';
+      summary.append(el('strong',row.device), tag,
+        el('span', 'Upload ' + row.upload.toLocaleString(locale) + ' kbit/s'),
+        el('span', 'Download ' + row.download.toLocaleString(locale) + ' kbit/s'));
       status.append(summary);
     }
   }
@@ -43,6 +52,7 @@ async function drawShaping() {
     el('small',tr(
       'Pembagian per perangkat memperhitungkan NAT, berdasarkan sumber saat upload dan tujuan saat download. Qdisc khusus milik pengguna akan membatalkan pemasangan.',
       'Per-device fairness accounts for NAT, using source hosts on upload and destination hosts on download. A custom qdisc prevents installation.')));
+  box.append(el('h4', tr('Batas per interface WAN', 'Limits per WAN interface')));
   const rows = new Map(saved.map(s => [s.device,s]));
   for (const name of devices) {
     const row = el('div',''), label = el('label',''), toggle = document.createElement('input');

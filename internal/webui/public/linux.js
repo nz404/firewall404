@@ -159,10 +159,6 @@ function editLinux(c, row, text) {
   });
 }
 
-$('linuxBtn').onclick = run(async () => {
-  navigate(false, true);
-  await load();
-});
 $('linuxRefresh').onclick = run(load);
 $('linuxChain').onchange = $('linuxSearch').oninput = () => filterLinux();
 $('linuxClose').onclick = () => { linuxForm.hidden = true; };

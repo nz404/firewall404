@@ -139,6 +139,11 @@ function aliasView() {
       ...choices.map((a) => new Option(a.name, a.name)),
     );
   }
+  $('aliasHeading').textContent = tr('Alias IP dan port', 'IP and port aliases') + ' · ' + aliases.length;
+  $('aliasHint').textContent = tr('Gunakan alias untuk memakai ulang sumber atau port di beberapa rule.',
+    'Reuse sources or ports across multiple rules.');
+  $('aliasEmpty').hidden = !!aliases.length;
+  $('aliasEmpty').textContent = tr('Belum ada alias.', 'No aliases yet.');
   $('aliasList').replaceChildren(
     ...aliases.map((a) => {
       const row = el('li', ''),
@@ -153,6 +158,7 @@ function aliasView() {
           action('Edit', () => {
             for (const [k, v] of Object.entries(a)) editor.elements[k].value = v;
             editor.elements.name.readOnly = true;
+            editor.elements.sources.focus();
           }),
           action(
             tr('Hapus', 'Delete'),
@@ -219,8 +225,8 @@ function detailsFor(r) {
   return [
     `#${r.id}`,
     tr('Prioritas', 'Priority') + ' ' + r.priority,
-    r.starts ? date(r.starts) : '',
-    r.expires ? '→ ' + date(r.expires) : '',
+    r.starts ? tr('Mulai', 'Starts') + ' ' + date(r.starts) : '',
+    r.expires ? tr('Berakhir', 'Ends') + ' ' + date(r.expires) : '',
     r.rate ? r.rate + '/s' : '',
     r.connections ? tr('koneksi', 'connections') + ' ' + r.connections : '',
     r.logging ? 'LOG' : '',
@@ -245,6 +251,7 @@ async function load() {
   $('publicWarning').hidden = !state.openPanel;
   $('safeWarning').hidden = !state.paused;
   $('safeWarning').textContent = tr('Rule Firewall 404 dijeda. Aktifkan kembali melalui firewall404-safe.', 'Firewall 404 rules are paused. Resume them with firewall404-safe.');
+  panelNav.sync();
   renderNetworkStatus();
   ruleEditor.hidden = true;
   pending();
@@ -253,6 +260,7 @@ async function load() {
   if (netOpen) await refreshNetwork();
   if (settingsOpen) await settings();
   if (linuxOpen && admin()) await refreshLinux();
+  panelNav.focusTarget();
 }
 
 function renderNetworkStatus() {
@@ -327,7 +335,9 @@ function renderRule(r, searching, status) {
   title.className = 'ruleTitle';
   const badge = el('span', $('statusFilter').querySelector('option[value="' + status + '"]').textContent);
   badge.className = 'badge ' + status;
-  title.append(el('strong', (r.grp ? r.grp + ' / ' : '') + r.name), badge);
+  const kind = el('span', (r.type === 'filter' ? r.action : r.type).toUpperCase());
+  kind.className = 'ruleKind';
+  title.append(kind, el('strong', (r.grp ? r.grp + ' / ' : '') + r.name), badge);
   info.append(title);
   for (const v of [4, 6]) {
     if (r.family !== 'both' && r.family !== 'ipv' + v) continue;
@@ -382,13 +392,13 @@ function draw() {
   const search = $('find').value.toLowerCase();
   const status = $('statusFilter').value;
   const now = Date.now();
-  const rows = state.rules.map((rule) => ({ rule, status: ruleStatus(rule, now) }));
+  const rows = state.rules.filter(panelNav.includesRule).map((rule) => ({ rule, status: ruleStatus(rule, now) }));
   const active = rows.filter((row) => row.status === 'active').length;
   $('activeCount').replaceChildren(document.createTextNode(String(active)), el('small', ' / ' + rows.length));
   const items = rows
     .filter((row) => status === 'all' || status === row.status)
     .filter(({ rule }) => (rule.name + ' ' + rule.grp).toLowerCase().includes(search))
-    .map((row) => renderRule(row.rule, Boolean(search) || status !== 'all', row.status));
+    .map((row) => renderRule(row.rule, panelNav.filtered() || Boolean(search) || status !== 'all', row.status));
   $('resultCount').textContent = items.length;
   if (!items.length) {
     const empty = el('li', '');
@@ -413,7 +423,7 @@ function draw() {
           draw();
         }),
       );
-    else if (admin())
+    else if (admin() && !panelNav.filtered())
       empty.append(
         el(
           'small',
@@ -637,14 +647,50 @@ $('restore').onchange = run(async (e) => {
     throw Error(tr('Gunakan JSON terdekripsi hingga 8 MiB', 'Use decrypted JSON up to 8 MiB'));
   await reviewArchive(JSON.parse(await file.text()));
 });
-$('logs').ontoggle = run(async () => {
-  if ($('logs').open)
-    $('audit').textContent = (await api('audit'))
-      .map((l) => `${l.at} UTC  ${l.username}@${l.ip}  ${l.action}  ${l.detail}`)
-      .join('\n');
-});
+// Keep audit values as text, including user-supplied rule descriptions.
+(() => {
+  const panel = $('logs'), rows = $('audit'), filter = $('auditFilter');
+  let request = 0;
+  function search() {
+    const query = filter.value.toLowerCase().trim();
+    let count = 0;
+    for (const row of rows.children) {
+      row.hidden = !Array.from(row.cells).some(cell => cell.textContent.toLowerCase().includes(query));
+      if (!row.hidden) count++;
+    }
+    $('auditStatus').textContent = count + ' / ' + rows.childElementCount + tr(' entri', ' entries');
+  }
+  const refresh = run(async () => {
+    const ticket = ++request;
+    rows.replaceChildren();
+    $('auditStatus').textContent = '';
+    if (!admin() || panel.hidden) return;
+    const hint = tr('Cari pengguna, IP, aksi, detail', 'Search user, IP, action, details');
+    filter.placeholder = hint;
+    filter.setAttribute('aria-label', hint);
+    $('auditUser').textContent = tr('Nama pengguna', 'Username');
+    const data = await api('audit');
+    if (ticket !== request || panel.hidden || !admin()) return;
+    const labels = [...panel.querySelectorAll('th')].map(th => th.textContent);
+    const fragment = document.createDocumentFragment();
+    for (const entry of data) {
+      const row = el('tr', '');
+      const values = [entry.at + ' UTC', entry.username, entry.ip, entry.action, entry.detail];
+      values.forEach((value, i) => {
+        const cell = el('td', value);
+        cell.dataset.label = labels[i];
+        row.append(cell);
+      });
+      fragment.append(row);
+    }
+    rows.append(fragment);
+    search();
+  });
+  filter.oninput = search;
+  $('auditRefresh').onclick = refresh;
+  panel.addEventListener('viewchange', refresh);
+})();
 
-// Pengaturan akun, sesi, keamanan, dan jaringan.
 function clearSecrets() {
   $('notifications').querySelectorAll('input').forEach((input) => { input.value = ''; });
   $('qr').removeAttribute('src');
@@ -664,41 +710,8 @@ function showPane(key) {
   if (pane !== key) clearSecrets();
   pane = key;
   for (const item of $('panes').children) item.hidden = item.id !== pane;
-  for (const b of $('sections').children) b.setAttribute('aria-pressed', String(b.dataset.pane === pane));
 }
 
-function navigate(isSettings, isLinux = false, network = false, dashboard = false) {
-  $('dashboard').hidden = !dashboard;
-  $('dashBtn').setAttribute('aria-pressed', String(dashboard));
-  netOpen = network;
-  $('netView').hidden = !network;
-  $('netBtn').setAttribute('aria-pressed', String(network));
-  linuxOpen = isLinux;
-  $('linuxView').hidden = !isLinux;
-  $('linuxBtn').setAttribute('aria-pressed', String(isLinux));
-  settingsOpen = isSettings;
-  $('rulesView').hidden = isSettings || isLinux || network || dashboard;
-  if ($('rulesView').hidden) $('packetPanel').open = false;
-  if ($('rulesView').hidden || !admin()) $('historyPanel').open = false;
-  $('settingsView').hidden = !isSettings;
-  $('settingsBtn').setAttribute('aria-pressed', String(isSettings));
-  $('home').setAttribute('aria-pressed', String(!$('rulesView').hidden));
-  $('dashboard').dispatchEvent(new Event('viewchange'));
-  clearSecrets();
-}
-$('settingsBtn').onclick = run(async () => {
-  navigate(true);
-  await load();
-});
-$('home').onclick = run(async () => {
-  navigate(false);
-  await load();
-});
-for (const b of $('sections').children)
-  b.onclick = run(async () => {
-    showPane(b.dataset.pane);
-    if (pane === 'sessions' || pane === 'users') await settings();
-  });
 function sessionItem(row) {
   const item = el('li', ''),
     desc = el('div', '');
@@ -734,8 +747,11 @@ function userItem(u) {
     desc = el('div', '');
   desc.append(
     el('strong', u.username),
-    el('small', u.role + ' · 2FA ' + (u.totp_enabled ? tr('aktif', 'on') : tr('mati', 'off'))),
+    el('small', u.role),
   );
+  const factor = el('span', u.totp_enabled ? tr('2FA aktif', '2FA on') : tr('2FA mati', '2FA off'));
+  factor.className = 'badge ' + (u.totp_enabled ? 'active' : 'off');
+  desc.append(factor);
   li.append(desc);
   if (me.user !== u.username) {
     const update =
@@ -765,7 +781,7 @@ function userItem(u) {
 function drawNotifications(targets) {
   const panel = $('notifications');
   panel.replaceChildren(
-    el('h3', tr('Notifikasi', 'Notifications')),
+    el('h3', tr('Tujuan notifikasi', 'Notification destinations')),
     el('p', tr(
       'WAN Multi-WAN mati, tiga login gagal, pembaruan daftar gagal, atau rollback. Satu pesan per kejadian per 5 menit. Tes sekali per menit.',
       'Alerts for a monitored WAN outage, three failed logins, a failed list update or rollback. One per event type every 5 minutes. One test per minute.'
@@ -783,8 +799,13 @@ function drawNotifications(targets) {
       rollback: 'Rollback', sent: tr('terkirim', 'sent'), failed: tr('gagal', 'failed'),
     };
     const status = target ? target.status.split(' ').map((key) => labels[key]).join(' ') : tr('Mati', 'Off');
-    const when = target?.updated ? ' · ' + new Date(target.updated * 1000).toLocaleString() : '';
-    form.append(el('h4', name + ' · ' + status + when));
+    const when = target?.updated ? new Date(target.updated * 1000).toLocaleString(language === 'id' ? 'id-ID' : 'en-GB') : '';
+    const heading = el('h4', name);
+    const badge = el('span', status);
+    badge.className = 'badge ' + (target && !target.status.includes('failed') ? 'active' : 'off');
+    heading.append(badge);
+    if (when) heading.append(el('small', when));
+    form.append(heading);
     const field = (title) => {
       const label = el('label', title);
       const input = document.createElement('input');
@@ -826,10 +847,12 @@ async function settings() {
   $('appVersion').textContent = 'Firewall 404 v' + me.appVersion;
   $('preferences').elements.lang.value = me.lang;
   $('preferences').elements.theme.value = me.theme;
+  $('sessions').querySelector('h3').textContent = tr('Sesi masuk', 'Signed-in sessions') + ' · ' + data.sessions.length;
   $('sessionScope').textContent = admin()
     ? tr('Semua akun', 'All accounts')
     : tr('Hanya akun saya', 'My account only');
   $('sessionList').replaceChildren(...data.sessions.map(sessionItem));
+  $('factorState').className = 'badge ' + (me.totp ? 'active' : 'off');
   $('factorState').textContent = me.totp
     ? tr('2FA aktif', '2FA is enabled')
     : tr('2FA belum aktif', '2FA is off');
@@ -840,11 +863,13 @@ async function settings() {
   $('remaining').textContent = tr('Kode tersisa', 'Remaining codes') + ' · ' + data.remaining;
   if (admin()) {
     drawNotifications(data.notifications || []);
+    $('users').querySelector('h3').textContent = tr('Akun', 'Accounts') + ' · ' + data.users.length;
+    $('policy').querySelector('h3').textContent = tr('Batas login dan retensi', 'Login limits and retention');
     $('userList').replaceChildren(...data.users.map(userItem));
     for (const key of ['minutes', 'attempts', 'retention'])
       $('policyForm').elements[key].value = data.policy[key];
     $('allowForm').elements.allow.value = state.allowlist || '';
-    $('clientIP').textContent = tr('Alamat Anda', 'Your address') + ' ? ' + state.clientIP;
+    $('clientIP').textContent = tr('Alamat Anda', 'Your address') + ' · ' + (state.clientIP || '—');
     $('backendForm').elements.backend.value = data.policy.backend;
   }
   showPane(pane);
@@ -918,11 +943,355 @@ $('disable').onclick = run(async () => {
   await load();
 });
 $('msg').onclick = () => notify('');
-navigate(false);
-run(async () => {
+
+// Keep routes in fragments so reload and browser history need no server routes.
+const panelNav = (() => {
+  const nav = $('primaryNav'), toggle = $('menuToggle'), logo = $('dashBtn');
+  const narrow = matchMedia('(max-width: 1120px)');
+  const pages = new Map(), badges = new Map();
+  let current, expanded, menuKey, focusNext = true;
+  const groups = [
+    ['system', 'System', 'Sistem', [
+      ['general', 'General', 'Umum', 'settings', 'account'],
+      ['users', 'Users', 'Pengguna', 'settings', 'users', true],
+      ['security', 'Security & 2FA', 'Keamanan & 2FA', 'settings', 'security'],
+      ['sessions', 'Active Sessions', 'Sesi Aktif', 'settings', 'sessions'],
+      ['policy', 'Access Policy', 'Kebijakan Akses', 'settings', 'policy', true],
+      ['notifications', 'Notifications', 'Notifikasi', 'settings', 'notifications', true],
+      ['backup', 'Backup & History', 'Backup & Riwayat', 'history', 'historyPanel', true],
+      ['advanced', 'Advanced', 'Lanjutan', 'settings', 'network'],
+    ]],
+    ['interfaces', 'Interfaces', 'Interface', [
+      ['overview', 'Overview', 'Ikhtisar', 'network', 'Links'],
+      ['zones', 'Assignments & Zones', 'Penetapan & Zona', 'network', 'Zones'],
+      ['addresses', 'IP Addresses', 'Alamat IP', 'network', 'Addresses'],
+      ['vlan-bridge', 'VLAN & Bridge', 'VLAN & Bridge', 'network', 'Links'],
+      ['routes', 'Static Routes', 'Rute Statis', 'network', 'Routes'],
+      ['multi-wan', 'Multi-WAN', 'Multi-WAN', 'network', 'MultiWAN', true],
+    ]],
+    ['firewall', 'Firewall', 'Firewall', [
+      ['rules', 'Rules', 'Aturan', 'rules'],
+      ['nat', 'NAT', 'NAT', 'rules'],
+      ['aliases', 'Aliases', 'Alias', 'aliases'],
+      ['schedules', 'Schedules', 'Jadwal', 'rules'],
+      ['linux', 'Linux Rules', 'Aturan Linux', 'linux', null, true],
+      ['protection', 'Blocklists & Protection', 'Daftar Blokir & Proteksi', 'network', 'Protection', true],
+      ['geoip', 'GeoIP', 'GeoIP', 'network', 'GeoIP', true],
+      ['shaping', 'Traffic Shaper', 'Pengaturan Bandwidth', 'network', 'Shaping', true],
+    ]],
+    ['services', 'Services', 'Layanan', [
+      ['dhcp', 'DHCP', 'DHCP', 'network', 'Services', true],
+      ['dns', 'DNS', 'DNS', 'network', 'Services', true],
+      ['inspection', 'IDS / IPS', 'IDS / IPS', 'network', 'Inspection', true],
+      ['routing', 'Dynamic Routing (FRR)', 'Routing Dinamis (FRR)', 'network', 'Routing', true],
+      ['ha', 'High Availability', 'High Availability', 'network', 'HA', true],
+    ]],
+    ['vpn', 'VPN', 'VPN', [
+      ['wireguard', 'WireGuard', 'WireGuard', 'network', 'WireGuard', true],
+    ]],
+    ['status', 'Status', 'Status', [
+      ['live-log', 'Live Log', 'Log Langsung', 'log', 'packetPanel', true],
+      ['connections', 'Connections', 'Koneksi', 'dashboard', 'connections', true],
+      ['health', 'Service Health', 'Status Layanan', 'dashboard', 'health', false],
+      ['audit', 'Audit Log', 'Log Audit', 'log', 'logs', true],
+    ]],
+    ['help', 'Help', 'Bantuan', [
+      ['docs', 'Documentation', 'Dokumentasi', 'docs'],
+      ['about', 'About Firewall 404', 'Tentang Firewall 404', 'about'],
+    ]],
+  ];
+
+  function collapse() {
+    if (!expanded) return;
+    expanded.setAttribute('aria-expanded', 'false');
+    expanded.nextElementSibling.hidden = true;
+    expanded = null;
+  }
+  function close() {
+    collapse();
+    toggle.setAttribute('aria-expanded', 'false');
+    nav.hidden = narrow.matches;
+  }
+  function expand(button) {
+    collapse();
+    expanded = button;
+    button.setAttribute('aria-expanded', 'true');
+    button.nextElementSibling.hidden = false;
+  }
+  function build() {
+    close();
+    nav.replaceChildren();
+    pages.clear();
+    const home = tr('Dasbor', 'Dashboard');
+    pages.set('dashboard', { view: 'dashboard', title: 'Firewall 404', label: home, link: logo });
+    logo.title = tr('Kembali ke dasbor', 'Back to dashboard');
+    logo.setAttribute('aria-label', 'Firewall 404 · ' + logo.title);
+    nav.setAttribute('aria-label', tr('Navigasi utama', 'Main navigation'));
+    toggle.setAttribute('aria-label', tr('Menu navigasi', 'Navigation menu'));
+    $('crumbs').setAttribute('aria-label', tr('Lokasi halaman', 'Breadcrumb'));
+    const guides = [
+      ['installation', 'Pemasangan dan aktivasi', 'Installation and activation'],
+      ['deploy', 'Penerapan dan pemulihan', 'Deployment and recovery'],
+      ['rules', 'Aturan firewall', 'Firewall rules'],
+      ['wireguard', 'VPN WireGuard', 'WireGuard VPN'],
+      ['vm', 'Pengujian di VM', 'VM testing'],
+    ];
+    $('guideList').replaceChildren(...guides.map(([file, id, en]) => {
+      const item = el('li', ''), link = el('a', tr(id, en));
+      link.href = 'https://github.com/nz404/firewall404/blob/beta/docs/' + file + '.md';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      item.append(link);
+      return item;
+    }));
+    $('systemTabs').replaceChildren();
+    $('systemTabs').setAttribute('aria-label', tr('Sistem', 'System'));
+    $('serviceTabs').replaceChildren();
+    $('serviceTabs').setAttribute('aria-label', tr('Layanan', 'Services'));
+    $('interfaceTabs').replaceChildren();
+    $('interfaceTabs').setAttribute('aria-label', tr('Interface', 'Interfaces'));
+    $('firewallTabs').replaceChildren();
+    $('firewallTabs').setAttribute('aria-label', 'Firewall');
+    $('statusTabs').replaceChildren();
+    $('statusTabs').setAttribute('aria-label', 'Status');
+    for (const [group, en, id, items] of groups) {
+      const title = tr(id, en), wrap = el('div', ''), button = el('button', title), list = el('div', '');
+      list.id = 'links-' + group;
+      list.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+      button.setAttribute('aria-controls', list.id);
+      button.onclick = () => expanded === button ? collapse() : expand(button);
+      for (const [slug, eng, ind, view, key, restricted, target] of items) {
+        if (restricted && !admin()) continue;
+        const label = tr(ind, eng), link = el('a', label), path = group + '/' + slug;
+        link.href = '#/' + path;
+        if (group === 'system') {
+          const tab = link.cloneNode(true);
+          tab.dataset.pane = key;
+          $('systemTabs').append(tab);
+        }
+        if (group === 'services') $('serviceTabs').append(link.cloneNode(true));
+        if (group === 'interfaces') $('interfaceTabs').append(link.cloneNode(true));
+        if (group === 'firewall') $('firewallTabs').append(link.cloneNode(true));
+        if (group === 'status') $('statusTabs').append(link.cloneNode(true));
+        pages.set(path, { title, label, view, key, link, button, target });
+        list.append(link);
+      }
+      if (list.childElementCount) {
+        wrap.append(button, list);
+        nav.append(wrap);
+      }
+    }
+    for (const [path, ok] of badges) availability(path, ok);
+  }
+
+  // A stopped service alone does not prove its package is missing.
+  function availability(path, ok) {
+    badges.set(path, ok);
+    const link = pages.get(path)?.link;
+    if (!link) return;
+    const tab = Array.from($('serviceTabs').children).find(a => a.hash === link.hash);
+    for (const item of [link, tab]) {
+      if (!item) continue;
+      item.querySelector('small')?.remove();
+      if (!ok) item.append(el('small', tr('Tidak tersedia', 'Unavailable')));
+    }
+  }
+
+  function sync() {
+    const key = language + ':' + me.role;
+    if (menuKey !== key) {
+      menuKey = key;
+      build();
+    }
+    let path = location.hash.slice(2);
+    if (!location.hash.startsWith('#/') || !pages.has(path)) {
+      path = 'dashboard';
+      history.replaceState(null, '', '#/dashboard');
+    }
+    const page = pages.get(path);
+    const changed = current !== page;
+    if (changed) {
+      clearSecrets();
+      close();
+      focusNext = true;
+      $('historyPanel').open = false;
+    }
+    current = page;
+    settingsOpen = page.view === 'settings';
+    linuxOpen = page.view === 'linux';
+    netOpen = page.view === 'network';
+    if (netOpen) category = page.key;
+    if (settingsOpen) showPane(page.key);
+    const isStatus = path.startsWith('status/');
+    $('statusTabs').hidden = !isStatus;
+    $('systemTabs').hidden = !path.startsWith('system/');
+    $('serviceTabs').hidden = !path.startsWith('services/');
+    $('servicePanel').dataset.page = path === 'services/dns' ? 'dns' : 'dhcp';
+    $('interfaceTabs').hidden = !path.startsWith('interfaces/');
+    $('firewallTabs').hidden = !path.startsWith('firewall/');
+    for (const tab of document.querySelectorAll('.pageTabs a')) {
+      if (tab.hash === location.hash) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    }
+    $('statusLogs').hidden = page.view !== 'log';
+    $('statusLogs').querySelector('h2').textContent = page.label;
+    $('packetPanel').hidden = page.key !== 'packetPanel' || !admin();
+    $('logs').hidden = page.key !== 'logs' || !admin();
+    $('packetDraft').textContent = tr('Draf', 'Draft');
+    $('dashboard').hidden = page.view !== 'dashboard';
+    $('dashboard').classList.toggle('focused', isStatus);
+    $('dashboard').querySelector('h2').textContent = isStatus ? page.label : tr('Dasbor', 'Dashboard');
+    $('dashMetrics').hidden = $('trafficPanel').hidden = isStatus;
+    $('dashMiddle').hidden = $('dashTime').hidden = page.key === 'connections';
+    $('dashConnections').hidden = !admin() || page.key === 'health';
+    $('cpuCaption').textContent = tr('Penggunaan prosesor', 'Processor usage');
+    for (const link of document.querySelectorAll('.dashMore')) {
+      link.textContent = tr('Lihat semua', 'View all') + ' →';
+      const target = pages.get(link.hash.slice(2));
+      if (target) link.setAttribute('aria-label', link.textContent + ' ' + target.label);
+    }
+    $('aliases').hidden = page.view !== 'aliases';
+    if (page.view === 'aliases') $('aliases').querySelector('h2').textContent = page.label;
+    $('rulesView').hidden = page.view !== 'rules';
+    $('ruleScope').hidden = !filtered();
+    $('ruleScope').textContent = path === 'firewall/nat'
+      ? tr('Port forwarding, redirect lokal, SNAT, dan masquerade. Ubah prioritas di tab Aturan.',
+           'Port forwarding, local redirects, SNAT and masquerade. Change priorities in Rules.')
+      : tr('Rule dengan waktu mulai atau berakhir. Atur jadwal di editor rule.',
+           'Rules with a start or end time. Set the schedule in the rule editor.');
+    $('settingsView').hidden = !settingsOpen;
+    if (settingsOpen) $('settingsView').querySelector('h2').textContent = page.label;
+    const historyOpen = page.view === 'history' && admin();
+    $('historyView').hidden = !historyOpen;
+    // Reuse the exact same controls and handlers in Rules and Backup & History.
+    if (historyOpen) {
+      $('historyView').querySelector('h2').textContent = page.label;
+      if ($('historyPanel').parentElement !== $('historyView')) {
+        $('historyView').append($('historyPanel'));
+        $('historyActions').append($('backups'));
+      }
+    } else if ($('historyPanel').parentElement === $('historyView')) {
+      $('conflict').before($('historyPanel'));
+      $('add').before($('backups'));
+    }
+    $('linuxView').hidden = !linuxOpen;
+    $('netView').hidden = !netOpen;
+    $('docsView').hidden = page.view !== 'docs';
+    $('aboutView').hidden = page.view !== 'about';
+    $('aboutVersion').textContent = 'v' + me.appVersion;
+    if (netOpen) $('netView').querySelector('h2').textContent = page.label;
+    $('rulesView').querySelector('h2').textContent = filtered() ? page.label : tr('Aturan firewall', 'Firewall Rules');
+    for (const item of pages.values()) item.link.removeAttribute('aria-current');
+    page.link.setAttribute('aria-current', 'page');
+    for (const b of nav.querySelectorAll('button')) b.classList.toggle('selected', b === page.button);
+    const crumbs = $('crumbs');
+    crumbs.replaceChildren();
+    if (page.title) crumbs.append(el('span', page.title), el('span', '/'));
+    const here = el('strong', page.label);
+    here.setAttribute('aria-current', 'page');
+    crumbs.append(here);
+    document.title = page.label + ' · Firewall 404';
+    if (changed) {
+      for (const id of ['dashboard', 'packetPanel', 'logs']) $(id).dispatchEvent(new Event('viewchange'));
+    }
+  }
+
+  function focusTarget() {
+    if (!focusNext) return;
+    focusNext = false;
+    if (current.view === 'history' && admin()) $('historyPanel').open = true;
+    const target = current.target && $(current.target);
+    window.scrollTo(0, 0);
+    if (target) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start' });
+    } else $('crumbs').focus({ preventScroll: true });
+  }
+  const filtered = () => ['#/firewall/nat', '#/firewall/schedules'].includes(location.hash);
+  function includesRule(rule) {
+    if (location.hash === '#/firewall/nat') return rule.type !== 'filter';
+    if (location.hash === '#/firewall/schedules') return Boolean(rule.starts || rule.expires);
+    return true;
+  }
+  // The two dnsmasq views share one editor and one review transaction.
+  function switchServicePage(path) {
+    if (current?.key !== 'Services' || pages.get(path)?.key !== 'Services' ||
+        !admin() || $('servicePanel').hidden || !$('serviceReview')) return false;
+    sync();
+    focusTarget();
+    return true;
+  }
+  async function go(path, local = false) {
+    close();
+    if (location.hash !== '#/' + path) history.pushState(null, '', '#/' + path);
+    focusNext = true;
+    if (switchServicePage(path)) return;
+    // Switching account tabs must not replace a form while the user is typing.
+    const next = pages.get(path);
+    if (settingsOpen && next?.view === 'settings') {
+      sync();
+      if (['sessions', 'users'].includes(next.key)) await settings();
+      focusTarget();
+      return;
+    }
+    if (!local) return load();
+    sync();
+    draw();
+    focusTarget();
+  }
+  function followPage(event) {
+    const link = event.target.closest('a');
+    if (!link || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (link.target) return close();
+    run(() => go(link.hash.slice(2)))(event);
+  }
+  $('mast').addEventListener('click', followPage);
+  $('systemTabs').addEventListener('click', followPage);
+  toggle.onclick = () => {
+    if (!nav.hidden) return close();
+    nav.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+    nav.querySelector('button').focus();
+  };
+  narrow.addEventListener('change', close);
+  for (const type of ['click', 'focusin']) document.addEventListener(type, e => {
+    if (!nav.contains(e.target) && !toggle.contains(e.target)) close();
+  });
+  $('mast').addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (expanded) { expanded.focus(); collapse(); }
+      else if (narrow.matches && !nav.hidden) { close(); toggle.focus(); }
+      return;
+    }
+    if (!nav.contains(e.target)) return;
+    const heads = [...nav.querySelectorAll('button')];
+    const head = e.target.closest('button') || expanded;
+    if (!head) return;
+    const move = (items, from, delta) => items[(items.indexOf(from) + delta + items.length) % items.length].focus();
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      collapse();
+      move(heads, head, e.key === 'ArrowLeft' ? -1 : 1);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (expanded !== head) expand(head);
+      const links = [...head.nextElementSibling.children];
+      if (e.target === head) links[e.key === 'ArrowDown' ? 0 : links.length - 1].focus();
+      else move(links, e.target, e.key === 'ArrowDown' ? 1 : -1);
+    } else if (e.key === ' ' && e.target.matches('a')) e.target.click();
+    else return;
+    e.preventDefault();
+  });
+  window.addEventListener('hashchange', run(async () => {
+    if (!$('app').hidden && !switchServicePage(location.hash.slice(2))) await load();
+  }));
+  return { sync, focusTarget, go, filtered, includesRule, availability };
+})();
+
+document.addEventListener('DOMContentLoaded', run(async () => {
   try {
     await load();
   } catch (error) {
     if (error.status !== 401 || csrf) throw error;
   }
-})();
+}));

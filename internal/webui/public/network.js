@@ -101,7 +101,6 @@ function editNetwork(kind, old = {}) {
 function drawNetwork() {
   netForm.hidden = true;
   $('overrideWarning').hidden = !$('override').checked;
-  for (const b of $('netTabs').children) b.setAttribute('aria-pressed', String(category === b.dataset.view));
   $('inventoryPanel').hidden = ['Zones', 'Services', 'Protection', 'WireGuard', 'GeoIP', 'MultiWAN', 'HA', 'Routing', 'Inspection', 'Shaping'].includes(category);
   $('servicePanel').hidden = category !== 'Services' || !admin();
   $('protectionPanel').hidden = category !== 'Protection' || !admin();
@@ -128,29 +127,56 @@ function drawNetwork() {
   const canSelect = inventory.Links.some(editable);
   if (admin() && !state.pending) {
     const kinds = category === 'Links' ? ['bridge', 'vlan'] : [category === 'Routes' ? 'route' : 'address'];
+    const labels = { bridge: 'Bridge', vlan: 'VLAN', address: tr('Alamat IP', 'IP address'), route: tr('Rute', 'Route') };
     for (const kind of kinds) {
-      const b = action('+ ' + kind.toUpperCase(), () => editNetwork(kind));
+      const b = action('+ ' + labels[kind], () => editNetwork(kind));
       b.disabled = kind !== 'bridge' && !canSelect;
       add.append(b);
     }
   }
   const list = $('netList');
   list.replaceChildren();
-  for (const row of inventory[category]) {
+  const virtualFirst = location.hash === '#/interfaces/vlan-bridge';
+  const virtual = link => link.Type === 'bridge' || link.Type === 'vlan';
+  const rows = inventory[category] || [];
+  const titles = {
+    Links: tr('Interface jaringan', 'Network interfaces'),
+    Addresses: tr('Alamat terpasang', 'Assigned addresses'),
+    Routes: tr('Tabel rute', 'Routing table'),
+  };
+  $('inventoryTitle').textContent = virtualFirst
+    ? 'VLAN & Bridge · ' + rows.filter(virtual).length + ' / ' + rows.length
+    : titles[category] + ' · ' + rows.length;
+  // Keep the original inventory order for device selectors and other views.
+  const visible = virtualFirst ? [...rows].sort((a, b) => Number(virtual(b)) - Number(virtual(a))) : rows;
+  const locale = language === 'id' ? 'id-ID' : 'en-GB';
+  for (const row of visible) {
     const li = el('li', ''), info = el('div', ''), buttons = el('div', '');
     buttons.className = 'actions';
+    const detail = el('div', ''), owner = el('div', '');
+    detail.className = 'inventoryDetail';
+    owner.className = 'inventoryOwner';
     const s = row.Step;
     const link = s ? inventory.Links.find(l => l.Name === s.name) : row;
     if (!s) {
       const label = el('strong', link.Name + ' · ' + link.Type + (link.VLAN ? ' ' + link.VLAN + ' / ' + link.Parent : ''));
-      const badge = el('span', (link.Up ? 'UP' : 'DOWN') + ' · ' + link.Status);
-      badge.className = 'badge ' + (link.Up ? 'active' : 'off');
+      const adminState = link.Up ? 'UP' : 'DOWN';
+      const operational = link.Status?.toUpperCase();
+      const differs = operational && operational !== adminState;
+      const badge = el('span', differs ? adminState + ' · ' + link.Status : adminState);
+      badge.title = tr('Administratif', 'Administrative') + ' · ' + adminState +
+        ' / ' + tr('Operasional', 'Operational') + ' · ' + (link.Status || '—');
+      badge.className = 'badge ' + (link.Up && operational !== 'DOWN' ? 'active' : 'off');
       const head = el('div', '');
       head.className = 'ruleTitle';
       head.append(label, badge);
-      info.append(head, el('code', (link.MAC || '—') + ' · MTU ' + link.MTU),
-        el('small', 'RX ' + link.RX.toLocaleString() + ' B / ' + link.RXPackets.toLocaleString() +
-          ' pkt · TX ' + link.TX.toLocaleString() + ' B / ' + link.TXPackets.toLocaleString() + ' pkt'));
+      info.append(head, el('code', (link.MAC || '—') + ' · MTU ' + link.MTU));
+      for (const direction of ['RX', 'TX']) {
+        const line = el('div', '');
+        line.append(el('strong', direction), el('span', link[direction].toLocaleString(locale) + ' B'),
+          el('small', link[direction + 'Packets'].toLocaleString(locale) + ' pkt'));
+        detail.append(line);
+      }
       if (editable(link)) {
         const name = link.Name;
         buttons.append(action(link.Up ? 'Down' : 'Up', () => networkSteps({ kind: 'link', name, up: !link.Up })),
@@ -161,16 +187,21 @@ function drawNetwork() {
     } else {
       const route = s.kind === 'route';
       info.append(el('strong', s.cidr + (s.cidr.endsWith('/0') ? ' · default' : '')),
-        el('code', (s.name || '—') + ' · ' + row.Origin));
-      if (route) info.append(el('small', 'Gateway ' + (s.gateway || '—') + ' · Metric ' + (s.metric || 0) + ' · Table ' + row.Table));
+        el('code', (s.name || '—') + ' · ' + (s.cidr.includes(':') ? 'IPv6' : 'IPv4')));
+      detail.append(el('span', row.Origin || '—'));
+      if (route) detail.append(el('code', 'Gateway ' + (s.gateway || '—')),
+        el('small', 'Metric ' + (s.metric || 0) + ' · ' + tr('Tabel', 'Table') + ' ' + row.Table));
       if (editable(link) && !row.Locked) {
         if (route) buttons.append(action('Edit', () => editNetwork('route', s)));
         buttons.append(action(tr('Hapus', 'Delete'), () => networkSteps({ ...s, remove: true }), true));
       }
     }
-    info.append(el('small', link?.Owner || 'kernel'));
+    owner.append(el('small', tr('Pengelola', 'Managed by')), el('span', link?.Owner || 'kernel'));
+    const zone = state.zones?.groups?.find(group => group.interfaces?.includes(link?.Name));
+    if (zone) owner.append(el('small', tr('Zona', 'Zone') + ' · ' + zone.name +
+      (state.zones.enabled ? '' : tr(' (filter mati)', ' (filter off)'))));
     if (!buttons.children.length) buttons.append(el('small', tr('Hanya baca', 'Read only')));
-    li.append(info, buttons);
+    li.append(info, detail, owner, buttons);
     list.append(li);
   }
   if (!list.children.length) list.append(el('li', tr('Tidak ada data', 'No entries')));
@@ -182,18 +213,11 @@ async function refreshNetwork() {
   $('netAdd').replaceChildren();
   netForm.hidden = true;
   inventory = await api('inventory');
+  $('managers').hidden = !inventory.Managers?.length;
   $('managers').textContent = tr('Pengelola terdeteksi', 'Detected managers') + ' · ' + (inventory.Managers || []).join(', ');
   drawNetwork();
 }
 
-$('netBtn').onclick = run(async () => {
-  navigate(false, false, true);
-  await load();
-});
 $('netRefresh').onclick = run(load);
 $('netClose').onclick = () => { netForm.hidden = true; };
 $('override').onchange = () => { if (inventory) drawNetwork(); };
-for (const tab of $('netTabs').children) tab.onclick = () => {
-  category = tab.dataset.view;
-  if (inventory) drawNetwork();
-};
