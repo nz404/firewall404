@@ -27,20 +27,43 @@ function serviceError(message) {
 
 function drawServices() {
   const panel = $('servicePanel'), zones = state.zones;
-  const status = el('small', ''), leases = el('div', '');
-  panel.replaceChildren(el('h3', 'DHCP & DNS · IPv4'), status);
+  const status = el('span', ''), leases = el('div', ''), header = el('div', '');
+  header.className = 'ruleTitle';
+  leases.className = 'leaseList dhcpOnly';
+  header.append(el('h3', 'dnsmasq · IPv4'), status);
+  panel.replaceChildren(header);
   const refresh = async () => {
     const data = await api('services');
+    const missing = data.Error?.includes('dnsmasq unavailable');
+    if (header.isConnected) {
+      for (const path of ['services/dhcp', 'services/dns']) panelNav.availability(path, !missing);
+    }
+    status.className = data.Error ? 'status' : 'badge ' + (data.Running ? 'active' : 'off');
     status.textContent = serviceError(data.Error) || (data.Running ? tr('Aktif', 'Running') : tr('Nonaktif'));
     leases.replaceChildren();
-    for (const l of data.Leases) {
-      const row = el('div', '');
-      row.className = 'zoneRow';
-      for (const value of [l.Device, l.IP, l.MAC, l.Host, new Date(l.Expires * 1000).toLocaleString()])
-        row.append(el('span', value));
-      leases.append(row);
+    if (!data.Leases?.length) {
+      leases.append(el('small', tr('Tidak ada lease aktif.', 'No active leases.')));
+      return;
     }
-    if (!data.Leases.length) leases.append(el('small', tr('Tidak ada data', 'No entries')));
+    const table = el('table', ''), labels = ['Interface', 'IPv4', 'MAC', 'Host', tr('Berakhir', 'Expires')];
+    const row = table.createTHead().insertRow();
+    table.setAttribute('aria-labelledby', 'leaseHeading');
+    for (const label of labels) {
+      const th = el('th', label);
+      th.scope = 'col';
+      row.append(th);
+    }
+    const body = table.createTBody();
+    for (const lease of data.Leases) {
+      const line = body.insertRow();
+      const expires = new Date(lease.Expires * 1000).toLocaleString(language === 'id' ? 'id-ID' : 'en-GB');
+      [lease.Device, lease.IP, lease.MAC, lease.Host, expires].forEach((value, i) => {
+        const cell = line.insertCell();
+        cell.dataset.label = labels[i];
+        cell.textContent = value || '—';
+      });
+    }
+    leases.append(table);
   };
   run(refresh)();
   if (!zones?.enabled) {
@@ -86,7 +109,7 @@ function drawServices() {
       const box = el('div', ''), bar = el('div', ''), fields = el('div', '');
       box.className = 'serviceScope';
       bar.className = 'actions';
-      fields.className = 'linuxInputs';
+      fields.className = 'linuxInputs dhcpOnly';
       bar.append(el('strong', group.name + ' · ' + dev));
       const d = old?.dhcp;
       const dns = toggle(bar, 'DNS', old?.dns), dhcp = toggle(bar, 'DHCP', d);
@@ -114,13 +137,24 @@ function drawServices() {
     }
   }
   if (!read.length) panel.append(el('p', tr('Pilih interface LAN atau DMZ.', 'Assign a LAN or DMZ interface.')));
-  const upstream = input(panel, tr('Penerus DNS', 'DNS forwarders'), saved?.forwarders?.join(', '), '192.0.2.53, 192.0.2.54');
-  const hosts = input(panel, tr('Pemetaan host', 'Host overrides'), saved?.hosts?.map(h => h.name + '=' + h.ip).join(', '),
+  const resolver = el('div', '');
+  resolver.className = 'resolverFields dnsOnly';
+  resolver.append(el('h4', tr('Resolver DNS', 'DNS resolver')));
+  panel.append(resolver);
+  const upstream = input(resolver, tr('Penerus DNS', 'DNS forwarders'), saved?.forwarders?.join(', '), '192.0.2.53, 192.0.2.54');
+  upstream.parentElement.id = 'dnsForwarders';
+  const hosts = input(resolver, tr('Pemetaan host', 'Host overrides'), saved?.hosts?.map(h => h.name + '=' + h.ip).join(', '),
     'printer.home.arpa=192.168.1.20');
-  panel.append(el('small', tr('Pisahkan entri dengan koma. Lease berlaku satu jam.',
-    'Separate entries with commas. Leases last one hour.')));
+  const poolHint = el('small', tr('Pisahkan entri dengan koma. Lease berlaku satu jam.',
+    'Separate entries with commas. Leases last one hour.'));
+  poolHint.className = 'dhcpOnly';
+  resolver.append(el('small', tr('Gunakan 1–4 penerus DNS. Pisahkan entri dengan koma.',
+    'Use 1–4 DNS forwarders. Separate entries with commas.')));
+  panel.append(poolHint);
   if (!state.pending && read.length) {
-    const review = action(tr('Tinjau perubahan'), async () => {
+    panel.append(el('small', tr('DHCP dan DNS ditinjau bersama. Draf tetap ada saat berpindah di antara kedua tab.',
+      'Review includes both DHCP and DNS. Switching between these two tabs keeps your draft.')));
+    const review = action(tr('Tinjau DHCP & DNS', 'Review DHCP & DNS'), async () => {
       const draft = structuredClone(zones);
       const scopes = read.map(fn => fn()).filter(Boolean);
       if (scopes.length) {
@@ -141,7 +175,9 @@ function drawServices() {
     panel.append(review);
   }
   const head = el('div', '');
-  head.className = 'actions';
-  head.append(el('h3', tr('Lease aktif', 'Active leases')), action(tr('Muat ulang', 'Refresh'), refresh));
+  head.className = 'actions dhcpOnly';
+  const title = el('h3', tr('Lease aktif', 'Active leases'));
+  title.id = 'leaseHeading';
+  head.append(title, action(tr('Segarkan lease', 'Refresh leases'), refresh));
   panel.append(head, leases);
 }

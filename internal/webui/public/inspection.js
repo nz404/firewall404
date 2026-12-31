@@ -9,11 +9,14 @@ async function drawInspection() {
   const status = el('div',''), form = el('div',''), alerts = el('div',''), exceptions = el('div','');
   const tools = el('div',''), search = document.createElement('input');
   tools.className = 'actions';
+  status.className = 'moduleStatus';
+  form.className = 'sensorForm';
+  alerts.className = 'alertList';
   search.type = 'search';
   search.placeholder = tr('Filter IP, SID, aksi, atau pesan','Filter IP, SID, action or message');
   search.setAttribute('aria-label',search.placeholder);
   const update = action(tr('Perbarui ET Open','Update ET Open'), async () => refresh(await api('inspection/update',{})));
-  tools.append(action(tr('Segarkan','Refresh'),async () => refresh(await api('inspection'))),update);
+  tools.append(action(tr('Segarkan status','Refresh status'),async () => refresh(await api('inspection'))),update);
   box.replaceChildren(heading,status,tools,form,exceptions,el('h4',tr('Alert terbaru','Recent alerts')),search,alerts);
   let report;
   const editable = zones?.enabled && !state.pending;
@@ -55,6 +58,7 @@ async function drawInspection() {
   }
   search.oninput = renderList;
   function refresh(result) {
+    panelNav.availability('services/inspection', Boolean(result.Version));
     if (revision !== state.revision) return;
     report = result;
     badge.textContent = result.Running ? tr('Aktif','Running') : saved ? tr('Periksa status','Check status') : tr('Nonaktif','Off');
@@ -64,7 +68,11 @@ async function drawInspection() {
       (result.Updated ? ' · '+new Date(result.Updated).toLocaleString() : '')));
     if (result.Low) status.append(el('strong',tr('Sumber daya rendah. Disarankan 2 CPU dan 2 GiB RAM bebas atau lebih.','Low resources. Allow at least 2 CPUs and 2 GiB free RAM.')));
     if (result.Updating) status.append(el('p',tr('Memvalidasi ET Open. Segarkan untuk melihat hasil.','Validating ET Open. Refresh for results.')));
-    for (const msg of [result.Error,result.UpdateError]) if (msg) status.append(el('p',msg));
+    for (const msg of [result.Error,result.UpdateError]) if (msg) {
+      const warning = el('p', msg);
+      warning.className = 'status';
+      status.append(warning);
+    }
     update.disabled = !result.Version || !!result.Updating || !!state.pending;
     renderList();
   }

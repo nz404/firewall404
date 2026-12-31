@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="/app.css" />
   </head>
   <body>
-    <form id="login" hidden>
+    <form id="login" aria-labelledby="loginHeading" hidden>
       <div class="visual">
         <div class="brand">
           <svg aria-hidden="true" viewBox="0 0 36 40" fill="currentColor">
@@ -17,101 +17,6 @@
           </svg>
           <h1>Firewall 404</h1>
         </div>
-        <svg class="device" viewBox="0 0 680 600" fill="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="glass" x1="0" y1="0" x2=".8" y2="1">
-              <stop stop-color="#bbfaff" />
-              <stop offset=".46" stop-color="#549dff" />
-              <stop offset="1" stop-color="#2146ec" />
-            </linearGradient>
-            <linearGradient id="edge">
-              <stop stop-color="#3264db" />
-              <stop offset=".46" stop-color="#1b43c1" />
-              <stop offset=".5" stop-color="#3979ff" />
-              <stop offset=".54" stop-color="#072689" />
-              <stop offset="1" stop-color="#06185a" />
-            </linearGradient>
-            <linearGradient id="crest" x1="0" y1=".1" x2=".9" y2=".85">
-              <stop stop-color="#9bfaff" />
-              <stop offset=".25" stop-color="#38a2ff" />
-              <stop offset=".67" stop-color="#1954eb" />
-              <stop offset="1" stop-color="#082bc4" />
-            </linearGradient>
-            <linearGradient id="shine" x1="0" y1="0" x2=".3" y2="1">
-              <stop stop-color="#fff" />
-              <stop offset="1" stop-color="#61d1ff" />
-            </linearGradient>
-            <radialGradient id="halo">
-              <stop stop-color="#26ecff" />
-              <stop offset=".42" stop-color="#2482ff" stop-opacity=".83" />
-              <stop offset="1" stop-color="#236cff" stop-opacity="0" />
-            </radialGradient>
-            <pattern id="circuit" width="124" height="64" patternUnits="userSpaceOnUse">
-              <path d="M0 32 62 0l62 32-62 32Z" stroke="#99bcff" stroke-opacity=".25" stroke-width=".8" />
-              <circle cx="62" r="1.5" fill="#a9dfff" opacity=".55" />
-            </pattern>
-            <g id="routes" stroke-linecap="round" stroke-linejoin="round">
-              <path
-                d="M-20 120 117 191v64l151 78m-300-74 82 42 31-16 159 82M-20 416l92-48 31 16 140-72M-5 506l186-96v-32l148-76M105 584l-62-32 186-96v-32l100-52M166 610v-58l140-72v-43M-20 492l61-32v-32l122-63M-20 172l93 48v32l90 46"
-                stroke="#538df9"
-                stroke-width="1.6"
-              />
-              <path d="m-8 212 89 46v16l183 94M-15 462l107-55 31 16 145-75m-60 219v-32l93-48v-60" stroke="#8bddff" stroke-width="2" />
-              <g fill="#c2ffff" stroke="#4588ff" stroke-width="2">
-                <circle cx="81" cy="258" r="5" />
-                <circle cx="117" cy="191" r="4" />
-                <circle cx="92" cy="407" r="5" />
-                <circle cx="208" cy="567" r="5" />
-                <circle cx="43" cy="552" r="4" />
-              </g>
-            </g>
-            <path id="tile" d="M183 332Q168 324 183 316L326 242Q340 235 354 242L497 316Q512 324 497 332L354 407Q340 414 326 407Z" />
-            <g id="layer" stroke-linejoin="round">
-              <path d="M175 324v23q0 6 9 11l142 73q14 7 28 0l142-73q9-5 9-11v-23" fill="url(#edge)" stroke="#578aff" stroke-width="1.6" />
-              <use href="#tile" fill="#113bb7" stroke="#75bdff" stroke-width="2" />
-              <path d="m195 345 62 32m125 22 99-52" stroke="#73c8ff" stroke-width="3" stroke-linecap="round" />
-              <path d="m281 390 4 2m5 3 4 2m5 3 4 2" stroke="#9affff" stroke-width="4" stroke-linecap="round" />
-            </g>
-            <path id="shieldFace" d="M332 81Q387 120 447 127V218Q447 297 332 354Q217 297 217 218V127Q277 120 332 81Z" />
-          </defs>
-          <rect width="680" height="600" fill="url(#circuit)" opacity=".7" />
-          <use href="#routes" />
-          <use href="#routes" transform="translate(680 0) scale(-1 1)" />
-          <ellipse cx="340" cy="310" rx="325" ry="279" fill="url(#halo)" opacity=".7" />
-          <use href="#layer" y="70" />
-          <use href="#tile" y="60" fill="#287dff" stroke="#52ffff" stroke-width="3" />
-          <use href="#layer" y="35" />
-          <use href="#tile" y="25" fill="#60eaff" stroke="#68ffff" stroke-width="3" />
-          <use href="#layer" />
-          <use href="#tile" fill="url(#glass)" stroke="url(#shine)" stroke-width="2.5" />
-          <use href="#tile" transform="translate(47.6 45.4) scale(.86)" stroke="#cdfaff" stroke-width="1.6" />
-          <ellipse cx="340" cy="329" rx="144" ry="58" fill="url(#halo)" />
-          <g stroke="#91eaff" stroke-width="1.6" stroke-dasharray="4 6" opacity=".74">
-            <path d="M182 316V168M497 316V168M340 238V34M213 307V153M467 307V153" />
-          </g>
-          <use href="#shieldFace" x="16" y="-7" fill="url(#edge)" stroke="#95e7ff" stroke-width="3" />
-          <use href="#shieldFace" fill="url(#crest)" stroke="url(#shine)" stroke-width="5" />
-          <path d="M332 84v267Q217 297 217 218V127Q277 120 332 84Z" fill="#defaff" opacity=".14" />
-          <use href="#shieldFace" transform="translate(39.84 26.1) scale(.88)" stroke="#baf4ff" stroke-width="1.8" />
-          <path d="m285 215 32 32 64-71" stroke="#0534a6" stroke-width="22" opacity=".32" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="m285 210 32 32 64-71" stroke="white" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" />
-          <g fill="#d5ffff">
-            <circle cx="182" cy="168" r="4" />
-            <circle cx="497" cy="168" r="4" />
-            <circle cx="340" cy="34" r="3" />
-          </g>
-        </svg>
-        <div class="legend">
-          <span>
-            <svg aria-hidden="true" class="icon" viewBox="0 0 24 24">
-              <path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20" />
-            </svg>
-            IPv4 + IPv6
-          </span>
-          <span>nftables / iptables</span>
-        </div>
-      </div>
-      <div class="loginBody">
         <div class="language">
           <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20" /></svg>
           <select id="loginLang" aria-label="Language">
@@ -120,8 +25,10 @@
           </select>
           <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
         </div>
+      </div>
+      <div class="loginBody">
         <div class="credentials">
-          <h2>Selamat datang</h2>
+          <h2 id="loginHeading">Masuk ke panel</h2>
           <p>Masuk untuk mengelola firewall dan NAT.</p>
           <label for="username">Nama pengguna</label>
           <div class="control">
@@ -147,67 +54,44 @@
           </label>
           <div class="control">
             <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M12 2 3.5 5.5V11q0 7 8.5 11 8.5-4 8.5-11V5.5ZM8.5 12l2.4 2.5 4.9-5.3" /></svg>
-            <input id="loginCode" name="code" placeholder="Kode autentikasi atau pemulihan" autocomplete="one-time-code" />
+            <input aria-describedby="loginError" id="loginCode" name="code" placeholder="Kode autentikasi atau pemulihan" autocomplete="one-time-code" />
           </div>
-          <p id="loginError" role="alert"></p>
+          <p id="loginError" role="alert" aria-atomic="true"></p>
           <button class="primary" id="signIn">
             Masuk
             <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></svg>
           </button>
         </div>
+        <small class="credit">IPv4 + IPv6 · nftables / iptables</small>
         <small class="credit">© 2026 Nz404</small>
       </div>
     </form>
     <main id="app" hidden>
-      <header>
-        <div class="wrap topbar">
-          <div class="brand">
-            <svg aria-hidden="true" viewBox="0 0 36 40" fill="currentColor">
-              <path d="M18 1 34 7v10c0 10-7 17-16 22C9 34 2 27 2 17V7Zm0 5L7 10v7c0 7 4 12 11 16 7-4 11-9 11-16v-7Z" fill-rule="evenodd" />
-              <path d="m18 10 8 3v4q0 7-8 12ZM10 14h5v5h-5z" />
-            </svg>
-            <h1>Firewall 404</h1>
-          </div>
-          <nav>
-            <button id="dashBtn">
-              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 3v18h18M6 15l5-6 4 3 6-8" /></svg>
-              Dasbor
+      <div id="navigationDock">
+        <header id="mast">
+          <div class="wrap toolbar">
+            <button id="menuToggle" aria-controls="primaryNav" aria-expanded="false">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
             </button>
-            <button id="home">
-              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" /></svg>
-              Firewall
-            </button>
-            <button id="linuxBtn" data-admin hidden>
-              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 5h18v6H3zM3 15h18v5H3zM6 8h1M6 17.5h1" /></svg>
-              Rule Linux
-            </button>
-            <button id="netBtn">
-              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4" /></svg>
-              Jaringan
-            </button>
-            <button id="settingsBtn">
-              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24">
-                <path
-                  d="M4 6h7m4 0h5M4 18h3m4 0h9M4 12h11m4 0h1M15 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M19 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0"
-                />
+            <a class="brand" id="dashBtn" href="#/dashboard">
+              <svg aria-hidden="true" viewBox="0 0 36 40" fill="currentColor">
+                <path d="M18 1 34 7v10c0 10-7 17-16 22C9 34 2 27 2 17V7Zm0 5L7 10v7c0 7 4 12 11 16 7-4 11-9 11-16v-7Z" fill-rule="evenodd" />
+                <path d="m18 10 8 3v4q0 7-8 12ZM10 14h5v5h-5z" />
               </svg>
-              Pengaturan
+              Firewall 404
+            </a>
+            <nav id="primaryNav"></nav>
+            <div class="accountTag">
+              <span id="avatar"></span>
+              <span id="identity"></span>
+            </div>
+            <button id="logout">
+              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M10 3H4v18h6m0-9h11l-4-4m4 4-4 4" /></svg>
+              Keluar
             </button>
-          </nav>
-          <div class="accountTag">
-            <span id="avatar"></span>
-            <span id="identity"></span>
           </div>
-          <button id="logout">
-            <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M10 3H4v18h6m0-9h11l-4-4m4 4-4 4" /></svg>
-            Keluar
-          </button>
-        </div>
-      </header>
-      <div class="wrap workspace">
-        <p class="status" id="publicWarning" role="alert" hidden>Allowlist terbuka. Batasi akses panel dan aktifkan 2FA.</p>
-        <p class="status" id="safeWarning" role="alert" hidden></p>
-        <aside id="pending" role="alert" hidden>
+        </header>
+        <aside id="pending" class="wrap" role="alert" hidden>
           <div>
             <strong id="countdown"></strong>
             <div id="pendingHelp">Tanpa konfirmasi, perubahan akan dibatalkan otomatis.</div>
@@ -215,6 +99,84 @@
           <button data-admin id="revert" class="danger">Batalkan sekarang</button>
           <button data-admin id="confirm" class="primary">Pertahankan</button>
         </aside>
+
+      </div>
+      <div class="wrap workspace">
+        <p class="status" id="publicWarning" role="alert" hidden>Allowlist terbuka. Batasi akses panel dan aktifkan 2FA.</p>
+        <p class="status" id="safeWarning" role="alert" hidden></p>
+        <nav id="crumbs" tabindex="-1"></nav>
+        <section id="docsView" class="helpView" hidden>
+          <h2>Dokumentasi</h2>
+          <div class="panel">
+            <h3>Panduan Firewall 404</h3>
+            <p>Panduan berbahasa Inggris terbuka di tab baru di GitHub.</p>
+            <ul id="guideList"></ul>
+            <a href="https://github.com/nz404/firewall404/tree/beta/docs" target="_blank" rel="noopener noreferrer">Semua dokumentasi</a>
+          </div>
+        </section>
+        <section id="aboutView" class="helpView" hidden>
+          <h2>Tentang Firewall 404</h2>
+          <div class="panel">
+            <div class="ruleTitle">
+              <h3>Firewall 404</h3>
+              <span class="badge" id="aboutVersion"></span>
+            </div>
+            <p>Panel administrasi firewall, NAT, dan jaringan untuk Linux.</p>
+            <div class="actions">
+              <a href="#/help/docs">Dokumentasi</a>
+              <a href="https://github.com/nz404/firewall404/blob/beta/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Riwayat perubahan</a>
+              <a href="https://github.com/nz404/firewall404/blob/beta/SECURITY.md" target="_blank" rel="noopener noreferrer">Pelaporan keamanan</a>
+            </div>
+            <small>© Nz404 · <a href="https://github.com/nz404/firewall404/blob/beta/LICENSE" target="_blank" rel="noopener noreferrer">MIT</a></small>
+          </div>
+        </section>
+        <nav id="statusTabs" class="pageTabs" hidden></nav>
+        <nav id="systemTabs" class="pageTabs" hidden></nav>
+        <nav id="serviceTabs" class="pageTabs" hidden></nav>
+        <nav id="interfaceTabs" class="pageTabs" hidden></nav>
+        <nav id="firewallTabs" class="pageTabs" hidden></nav>
+        <section id="statusLogs" hidden>
+          <div class="pageHead"><h2></h2></div>
+          <div id="packetPanel" class="panel" hidden>
+            <div class="packetTools">
+              <input id="packetFind" type="search" placeholder="IP, port, interface, rule" aria-label="Filter log" />
+              <select id="packetVerdict" aria-label="Aksi">
+                <option value="">Semua aksi</option>
+                <option value="accept">Diterima</option>
+                <option value="block">Diblokir</option>
+                <option value="nat">NAT</option>
+              </select>
+              <select id="packetProto" aria-label="Protokol">
+                <option value="">Semua protokol</option>
+                <option value="tcp">TCP</option>
+                <option value="udp">UDP</option>
+                <option value="icmp">ICMP / ICMPv6</option>
+              </select>
+              <button type="button" id="packetPause">Jeda</button>
+            </div>
+            <small id="packetHelp"></small>
+            <div id="packetScroll">
+              <table>
+                <thead><tr><th>Waktu</th><th>Aksi</th><th>Rule</th><th>Protokol</th><th>Sumber</th><th>Tujuan</th><th>Interface</th><th id="packetDraft"></th></tr></thead>
+                <tbody id="packetRows"></tbody>
+              </table>
+            </div>
+            <p id="packetStatus"></p>
+          </div>
+          <div id="logs" class="panel" hidden>
+            <div class="auditTools">
+              <input id="auditFilter" type="search" />
+              <button id="auditRefresh">Muat ulang</button>
+            </div>
+            <div class="auditScroll">
+              <table>
+                <thead><tr><th>Waktu</th><th id="auditUser"></th><th>IP</th><th>Aksi</th><th>Detail</th></tr></thead>
+                <tbody id="audit"></tbody>
+              </table>
+            </div>
+            <small id="auditStatus" role="status"></small>
+          </div>
+        </section>
         <section id="dashboard" hidden>
           <div class="pageHead">
             <h2>Dasbor</h2>
@@ -222,23 +184,25 @@
           </div>
           <div id="dashMetrics">
             <div class="panel">
-              <small>CPU</small><strong id="cpuValue">—</strong>
+              <div class="metricLabel"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6h12v12H6zM9 9h6v6H9zM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/></svg><small>CPU</small></div><strong id="cpuValue">—</strong>
               <progress id="cpuBar" max="100" aria-label="CPU" hidden></progress>
+              <small id="cpuCaption"></small>
             </div>
             <div class="panel">
-              <small>RAM</small><strong id="ramValue">—</strong>
+              <div class="metricLabel"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18v11H3zM7 10v3m5-3v3m5-3v3M6 17v2m4-2v2m4-2v2m4-2v2"/></svg><small>RAM</small></div><strong id="ramValue">—</strong>
               <progress id="ramBar" max="100" aria-label="RAM" hidden></progress>
               <small id="ramSize"></small>
             </div>
             <div class="panel">
-              <small>Disk /</small><strong id="diskValue">—</strong>
+              <div class="metricLabel"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 13l3-8h12l3 8v6H3zM3 13h18M7 16h1m3 0h1"/></svg><small>Disk /</small></div><strong id="diskValue">—</strong>
               <progress id="diskBar" max="100" aria-label="Disk /" hidden></progress>
               <small id="diskSize"></small>
             </div>
-            <div class="panel"><small>Uptime</small><strong id="uptimeValue">—</strong><small id="uptimeSince"></small></div>
+            <div class="panel">
+              <div class="metricLabel"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2"/></svg><small>Uptime</small></div><strong id="uptimeValue">—</strong><small id="uptimeSince"></small></div>
           </div>
           <div id="dashMiddle">
-            <div class="panel">
+            <div class="panel" id="trafficPanel">
               <div class="dashHead">
                 <h3>Trafik interface</h3>
                 <select id="dashLink" aria-label="Interface"></select>
@@ -250,14 +214,18 @@
               <svg id="dashChart" role="img" aria-label="Trafik interface"></svg>
               <small id="dashNote"></small>
             </div>
-            <div class="panel">
-              <h3>Status layanan</h3>
+            <div class="panel" id="healthPanel">
+              <div class="dashHead">
+                <h3>Status layanan</h3>
+                <a href="#/status/health" class="dashMore">Status layanan</a>
+              </div>
               <div id="dashServices"></div>
             </div>
           </div>
           <div class="panel" id="dashConnections" data-admin hidden>
             <div class="dashHead">
               <h3>Koneksi aktif</h3>
+              <a href="#/status/connections" class="dashMore">Koneksi aktif</a>
               <input type="search" id="flowFilter" placeholder="Cari IP, port, protokol, status" aria-label="Filter koneksi" />
             </div>
             <small id="flowStatus"></small>
@@ -301,6 +269,7 @@
               </button>
             </div>
           </div>
+          <p id="ruleScope" hidden></p>
           <div class="overview">
             <div>
               <span class="tile">
@@ -348,7 +317,7 @@
               <button id="compareHistory">Bandingkan</button>
               <button id="previewHistory">Tinjau pemulihan versi tujuan</button>
             </div>
-            <pre id="historyDiff" hidden></pre>
+            <pre id="historyDiff" tabindex="0" hidden></pre>
             <h3>Backup terenkripsi</h3>
             <p>Simpan kunci privat di luar server. Dekripsi file dengan age sebelum mengimpor JSON.</p>
             <form id="backupPlan" class="historyTools">
@@ -363,36 +332,6 @@
               <select id="backupFiles" aria-label="Backup terenkripsi"></select>
               <button id="downloadAge">Unduh file age</button>
             </div>
-          </details>
-          <details id="packetPanel" data-admin hidden>
-            <summary>
-              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5" /></svg>
-              Log langsung
-            </summary>
-            <div class="packetTools">
-              <input id="packetFind" type="search" placeholder="IP, port, interface, rule" aria-label="Filter log" />
-              <select id="packetVerdict" aria-label="Aksi">
-                <option value="">Semua aksi</option>
-                <option value="accept">Diterima</option>
-                <option value="block">Diblokir</option>
-                <option value="nat">NAT</option>
-              </select>
-              <select id="packetProto" aria-label="Protokol">
-                <option value="">Semua protokol</option>
-                <option value="tcp">TCP</option>
-                <option value="udp">UDP</option>
-                <option value="icmp">ICMP / ICMPv6</option>
-              </select>
-              <button type="button" id="packetPause">Jeda</button>
-            </div>
-            <small id="packetHelp"></small>
-            <div id="packetScroll">
-              <table>
-                <thead><tr><th>Waktu</th><th>Aksi</th><th>Rule</th><th>Protokol</th><th>Sumber</th><th>Tujuan</th><th>Interface</th><th></th></tr></thead>
-                <tbody id="packetRows"></tbody>
-              </table>
-            </div>
-            <p id="packetStatus"></p>
           </details>
           <details id="conflict" hidden>
             <summary id="conflictSummary"></summary>
@@ -421,6 +360,10 @@
               <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M2 3h20v14H2zM12 17v4m-4 0h8" /></svg>
               RDP
             </button>
+            <div class="statusShortcuts">
+              <a href="#/status/live-log">Log langsung</a>
+              <a href="#/status/audit">Audit log</a>
+            </div>
           </nav>
           <form id="editor" class="panel" hidden>
             <h3 id="editorTitle"></h3>
@@ -595,11 +538,15 @@
             </div>
             <ul id="list"></ul>
           </section>
-          <details id="aliases">
-            <summary>
-              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5" /></svg>
-              Alias IP dan port
-            </summary>
+        </section>
+        <section id="aliases" hidden>
+          <div class="pageHead"><h2>Alias</h2></div>
+          <section class="panel">
+            <div class="bar">
+              <h3 id="aliasHeading"></h3>
+              <small id="aliasHint"></small>
+            </div>
+            <p id="aliasEmpty" hidden></p>
             <ul id="aliasList"></ul>
             <form id="aliasEditor" data-admin>
               <label>
@@ -623,36 +570,13 @@
                 <button type="reset">Batal</button>
               </div>
             </form>
-          </details>
-
-          <details id="logs" data-admin>
-            <summary>
-              <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M4 3h16v18H4zM8 8h8m-8 4h8m-8 4h4" /></svg>
-              Audit log
-            </summary>
-            <pre id="audit"></pre>
-          </details>
+          </section>
         </section>
         <section id="netView" hidden>
           <div class="pageHead">
             <h2>Jaringan</h2>
             <button id="netRefresh">Muat ulang</button>
           </div>
-          <nav id="netTabs">
-            <button data-view="Links">Interface</button>
-            <button data-view="Addresses">Address</button>
-            <button data-view="Routes">Route</button>
-            <button data-view="Zones">Zona</button>
-            <button data-admin hidden data-view="Services">DHCP &amp; DNS</button>
-            <button data-admin hidden data-view="HA">HA</button>
-            <button data-admin hidden data-view="Routing">BGP / OSPF</button>
-            <button data-admin hidden data-view="Inspection">IDS / IPS</button>
-            <button data-admin hidden data-view="Shaping">CAKE</button>
-            <button data-admin hidden data-view="MultiWAN">Multi-WAN</button>
-            <button data-admin hidden data-view="GeoIP">GeoIP</button>
-            <button data-admin hidden data-view="WireGuard">WireGuard</button>
-            <button data-admin hidden data-view="Protection">Proteksi</button>
-          </nav>
           <section class="panel netPanel" id="haPanel" hidden></section>
           <section class="panel netPanel" id="routingPanel" hidden></section>
           <section class="panel netPanel" id="inspectionPanel" hidden></section>
@@ -664,10 +588,15 @@
           <section class="panel netPanel" id="servicePanel" hidden></section>
           <section class="panel netPanel" id="zonePanel" hidden></section>
           <section class="panel netPanel" id="inventoryPanel">
-            <small id="managers"></small>
+            <div class="inventoryHead">
+              <div>
+                <h3 id="inventoryTitle"></h3>
+                <small id="managers"></small>
+              </div>
+              <div class="actions" id="netAdd"></div>
+            </div>
             <label data-admin><input type="checkbox" id="override" />Kelola objek eksternal untuk perubahan ini</label>
             <p class="status" id="overrideWarning" hidden>Pengelola lain dapat membatalkan perubahan ini. Koneksi SSH dan panel bisa terputus. Siapkan akses console.</p>
-            <div class="actions" id="netAdd"></div>
             <form id="netForm" hidden>
               <h3 id="netTitle"></h3>
               <div class="linuxInputs" id="netFields"></div>
@@ -718,193 +647,163 @@
             </div>
           </section>
         </section>
+        <section id="historyView" hidden>
+          <div class="pageHead">
+            <h2></h2>
+            <div class="actions" id="historyActions"></div>
+          </div>
+        </section>
         <section id="settingsView" hidden>
-          <h2>Pengaturan</h2>
-          <div class="layout">
-            <nav id="sections">
-              <button data-pane="account">
-                <svg aria-hidden="true" class="icon" viewBox="0 0 24 24">
-                  <path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" />
-                </svg>
-                Akun saya
-              </button>
-              <button data-pane="security">
-                <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M12 2 3.5 5.5V11q0 7 8.5 11 8.5-4 8.5-11V5.5ZM8.5 12l2.4 2.5 4.9-5.3" /></svg>
-                Keamanan
-              </button>
-              <button data-pane="sessions">
-                <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M2 3h20v14H2zM12 17v4m-4 0h8" /></svg>
-                Sesi aktif
-              </button>
-              <button data-admin data-pane="users">
-                <svg aria-hidden="true" class="icon" viewBox="0 0 24 24">
-                  <path d="M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 20a7 6 0 0 1 14 0M16 5a3 3 0 0 1 0 6M18 14q4 1 4 6" />
-                </svg>
-                Pengguna
-              </button>
-              <button data-admin data-pane="policy">
-                <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M9 5h12M9 12h12M9 19h12M3 5l1 1 2-2m-3 8 1 1 2-2m-3 8 1 1 2-2" /></svg>
-                Kebijakan
-              </button>
-              <button data-admin data-pane="notifications">
-                <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 16h14l-2-4V9a5 5 0 0 0-10 0v3zM10 19a2 2 0 0 0 4 0" /></svg>
-                Notifikasi
-              </button>
-              <button data-pane="network">
-                <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4" /></svg>
-                Jaringan
-              </button>
-            </nav>
-            <div id="panes">
-              <section id="account">
-                <h3>Tampilan</h3>
-                <form id="preferences">
-                  <label>
-                    Bahasa
-                    <select name="lang">
-                      <option value="id">Bahasa Indonesia</option>
-                      <option value="en">English</option>
-                    </select>
-                  </label>
-                  <label>
-                    Tema
-                    <select name="theme">
-                      <option value="auto">Otomatis (ikuti sistem)</option>
-                      <option value="light">Terang</option>
-                      <option value="dark">Gelap</option>
-                    </select>
-                  </label>
-                  <button class="primary">Simpan tampilan</button>
-                </form>
-                <h3>Ganti password</h3>
-                <p>Gunakan minimal 8 karakter dan maksimal 72 byte. Semua sesi akun ini akan berakhir.</p>
-                <form id="passwordChange">
-                  <label>
-                    Password baru
-                    <input type="password" name="newPassword" minlength="8" required autocomplete="new-password" />
-                  </label>
-                  <label>
-                    Ulangi password baru
-                    <input type="password" name="repeat" required autocomplete="new-password" />
-                  </label>
-                  <button class="primary">Ganti password</button>
-                </form>
-                <p id="appVersion"></p>
-              </section>
-              <section id="security" hidden>
-                <h3>Autentikasi dua faktor</h3>
-                <p id="factorState"></p>
-                <form id="tfa">
-                  <button type="button" id="setup">Buat QR</button>
-                  <div id="enroll" hidden>
-                    <img id="qr" alt="QR TOTP" />
-                    <pre id="manual"></pre>
-                  </div>
-                  <label id="codeLabel">
-                    Kode 2FA atau recovery
-                    <input name="code" autocomplete="one-time-code" />
-                  </label>
-                  <button type="button" class="primary" id="enable">Aktifkan 2FA</button>
-                  <button type="button" id="disable" class="danger">Nonaktifkan 2FA</button>
-                </form>
-                <div id="recoveryBlock" hidden>
-                  <h3>Kode pemulihan</h3>
-                  <p id="remaining"></p>
-                  <p>Membuat kode baru langsung membatalkan semua kode lama.</p>
-                  <button id="regenerate">Buat ulang kode</button>
+          <div class="pageHead"><h2></h2></div>
+          <div id="panes">
+            <section id="account">
+              <h3>Tampilan</h3>
+              <form id="preferences">
+                <label>
+                  Bahasa
+                  <select name="lang">
+                    <option value="id">Bahasa Indonesia</option>
+                    <option value="en">English</option>
+                  </select>
+                </label>
+                <label>
+                  Tema
+                  <select name="theme">
+                    <option value="auto">Otomatis (ikuti sistem)</option>
+                    <option value="light">Terang</option>
+                    <option value="dark">Gelap</option>
+                  </select>
+                </label>
+                <button class="primary">Simpan tampilan</button>
+              </form>
+              <h3>Ganti password</h3>
+              <p>Gunakan minimal 8 karakter dan maksimal 72 byte. Semua sesi akun ini akan berakhir.</p>
+              <form id="passwordChange">
+                <label>
+                  Password baru
+                  <input type="password" name="newPassword" minlength="8" required autocomplete="new-password" />
+                </label>
+                <label>
+                  Ulangi password baru
+                  <input type="password" name="repeat" required autocomplete="new-password" />
+                </label>
+                <button class="primary">Ganti password</button>
+              </form>
+              <p id="appVersion"></p>
+            </section>
+            <section id="security" hidden>
+              <h3>Autentikasi dua faktor</h3>
+              <p id="factorState"></p>
+              <form id="tfa">
+                <button type="button" id="setup">Buat QR</button>
+                <div id="enroll" hidden>
+                  <img id="qr" alt="QR TOTP" />
+                  <pre id="manual"></pre>
                 </div>
-                <pre id="codes" hidden></pre>
-              </section>
-              <section id="sessions" hidden>
-                <h3>Sesi aktif</h3>
-                <p id="sessionScope"></p>
-                <button id="refreshSessions">Muat ulang</button>
-                <ul id="sessionList"></ul>
-              </section>
-              <section id="users" hidden>
-                <h3>Pengguna</h3>
-                <ul id="userList"></ul>
-                <h3>Tambah pengguna</h3>
-                <form id="newUser">
+                <label id="codeLabel">
+                  Kode 2FA atau recovery
+                  <input name="code" autocomplete="one-time-code" />
+                </label>
+                <button type="button" class="primary" id="enable">Aktifkan 2FA</button>
+                <button type="button" id="disable" class="danger">Nonaktifkan 2FA</button>
+              </form>
+              <div id="recoveryBlock" hidden>
+                <h3>Kode pemulihan</h3>
+                <p id="remaining"></p>
+                <p>Membuat kode baru langsung membatalkan semua kode lama.</p>
+                <button id="regenerate">Buat ulang kode</button>
+              </div>
+              <pre id="codes" hidden></pre>
+            </section>
+            <section id="sessions" hidden>
+              <h3>Sesi aktif</h3>
+              <p id="sessionScope"></p>
+              <button id="refreshSessions">Muat ulang</button>
+              <ul id="sessionList"></ul>
+            </section>
+            <section id="users" hidden>
+              <h3>Pengguna</h3>
+              <ul id="userList"></ul>
+              <h3>Tambah pengguna</h3>
+              <form id="newUser">
+                <label>
+                  Username
+                  <input name="username" pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,63}" required autocomplete="off" />
+                </label>
+                <label>
+                  Role
+                  <select name="role">
+                    <option value="viewer">Viewer</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                </label>
+                <label>
+                  Password awal
+                  <input type="password" name="newPassword" minlength="8" required autocomplete="new-password" />
+                </label>
+                <button class="primary">Tambah pengguna</button>
+              </form>
+            </section>
+            <section id="policy" hidden>
+              <h3>Kebijakan akses</h3>
+              <form id="policyForm">
+                <label>
+                  Durasi sesi (menit)
+                  <input name="minutes" type="number" min="5" max="10080" required />
+                </label>
+                <label>
+                  Batas percobaan login per 15 menit
+                  <input name="attempts" type="number" min="3" max="20" required />
+                </label>
+                <label>
+                  Retensi audit (hari)
+                  <input name="retention" type="number" min="0" max="3650" required />
+                </label>
+                <p>Nilai 0 menyimpan semua log. Batas baru langsung menghapus log yang lebih lama dan dapat memperpendek sesi aktif.</p>
+                <button class="primary">Simpan kebijakan</button>
+              </form>
+            </section>
+            <section id="notifications" hidden></section>
+            <section id="network" hidden>
+              <h3>Jaringan</h3>
+              <div id="netStatus" class="status"></div>
+              <div data-admin>
+                <div class="actions">
+                  <button type="button" id="ipf" hidden>Aktifkan IPv4</button>
+                  <button type="button" id="ipf6" hidden>Aktifkan IPv6</button>
+                </div>
+                <p>Setelah dikonfirmasi, daemon akan mengaktifkan kembali forwarding saat dimulai. Periksa akses dari koneksi baru sebelum konfirmasi.</p>
+                <h3>Akses panel</h3>
+                <form id="allowForm">
+                  <label>Allowlist (IP / CIDR)<input name="allow" required maxlength="6144" /></label>
+                  <p id="clientIP"></p>
+                  <button>Tinjau perubahan</button>
+                </form>
+                <h3>Backend firewall</h3>
+                <form id="backendForm">
                   <label>
-                    Username
-                    <input name="username" pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,63}" required autocomplete="off" />
-                  </label>
-                  <label>
-                    Role
-                    <select name="role">
-                      <option value="viewer">Viewer</option>
-                      <option value="admin">Admin</option>
+                    Backend
+                    <select name="backend">
+                      <option value="auto">Otomatis</option>
+                      <option value="nftables">nftables</option>
+                      <option value="iptables">iptables / ip6tables (nf_tables)</option>
                     </select>
                   </label>
-                  <label>
-                    Password awal
-                    <input type="password" name="newPassword" minlength="8" required autocomplete="new-password" />
-                  </label>
-                  <button class="primary">Tambah pengguna</button>
+                  <p>Otomatis memilih ulang backend saat disimpan. Perubahan menerapkan semua rule aktif. Gunakan akses console saat menguji.</p>
+                  <button class="primary">Terapkan backend</button>
                 </form>
-              </section>
-              <section id="policy" hidden>
-                <h3>Kebijakan akses</h3>
-                <form id="policyForm">
-                  <label>
-                    Durasi sesi (menit)
-                    <input name="minutes" type="number" min="5" max="10080" required />
-                  </label>
-                  <label>
-                    Batas percobaan login per 15 menit
-                    <input name="attempts" type="number" min="3" max="20" required />
-                  </label>
-                  <label>
-                    Retensi audit (hari)
-                    <input name="retention" type="number" min="0" max="3650" required />
-                  </label>
-                  <p>Nilai 0 menyimpan semua log. Batas baru langsung menghapus log yang lebih lama dan dapat memperpendek sesi aktif.</p>
-                  <button class="primary">Simpan kebijakan</button>
-                </form>
-              </section>
-              <section id="notifications" hidden></section>
-              <section id="network" hidden>
-                <h3>Jaringan</h3>
-                <div id="netStatus" class="status"></div>
-                <div data-admin>
-                  <div class="actions">
-                    <button type="button" id="ipf" hidden>Aktifkan IPv4</button>
-                    <button type="button" id="ipf6" hidden>Aktifkan IPv6</button>
-                  </div>
-                  <p>Setelah dikonfirmasi, daemon akan mengaktifkan kembali forwarding saat dimulai. Periksa akses dari koneksi baru sebelum konfirmasi.</p>
-                  <h3>Akses panel</h3>
-                  <form id="allowForm">
-                    <label>Allowlist (IP / CIDR)<input name="allow" required maxlength="6144" /></label>
-                    <p id="clientIP"></p>
-                    <button>Tinjau perubahan</button>
-                  </form>
-                  <h3>Backend firewall</h3>
-                  <form id="backendForm">
-                    <label>
-                      Backend
-                      <select name="backend">
-                        <option value="auto">Otomatis</option>
-                        <option value="nftables">nftables</option>
-                        <option value="iptables">iptables / ip6tables (nf_tables)</option>
-                      </select>
-                    </label>
-                    <p>Otomatis memilih ulang backend saat disimpan. Perubahan menerapkan semua rule aktif. Gunakan akses console saat menguji.</p>
-                    <button class="primary">Terapkan backend</button>
-                  </form>
-                </div>
-              </section>
-            </div>
+              </div>
+            </section>
           </div>
         </section>
       </div>
       <small id="geoCredit" hidden><a href="https://db-ip.com/" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></small>
     </main>
-    <dialog id="netReview">
-      <h2>Tinjau perubahan</h2>
+    <dialog id="netReview" aria-labelledby="reviewTitle">
+      <h2 id="reviewTitle">Tinjau perubahan</h2>
       <p>Uji koneksi baru. Tanpa konfirmasi dalam 120 detik, perubahan dibatalkan.</p>
       <small id="geoReviewCredit" hidden><a href="https://db-ip.com/" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></small>
-      <pre id="netPreview"></pre>
+      <pre id="netPreview" tabindex="0"></pre>
       <form method="dialog" class="actions">
         <button value="cancel">Batal</button>
         <button class="primary" value="apply">Terapkan</button>

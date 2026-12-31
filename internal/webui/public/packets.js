@@ -8,12 +8,9 @@ async function draftPacketRule(e) {
   const dport = String(e.dport || '');
   const hint = tr('Periksa cakupan, urutan, dan port. Filter ini tidak membatasi IP tujuan.',
     'Review scope, order and port. This filter matches any destination IP.');
-  $('packetPanel').open = false;
   const zoned = /^(Z|P|DEFAULT)/.test(e.rule);
   if (zoned && ports && dport) {
-    category = 'Zones';
-    navigate(false, false, true);
-    await load();
+    await panelNav.go('interfaces/zones');
     const zone = dev => state.zones?.groups.find(g => g.interfaces.includes(dev))?.name;
     const from = zone(e.in), to = e.chain === 'input' ? 'HOST' : zone(e.out);
     if (!admin() || state.pending) throw Error(tr('Periksa kembali zona interface.', 'Check current interface zones.'));
@@ -22,8 +19,8 @@ async function draftPacketRule(e) {
       notify(hint);
       return;
     }
-    navigate(false);
   }
+  await panelNav.go('firewall/rules', true);
   const chain = e.chain === 'input' || e.action === 'redirect' ? 'input' : 'forward';
   openRuleEditor({
     name: ['Log', e.rule, e.proto, dport].filter(Boolean).join(' '),
@@ -48,6 +45,7 @@ async function draftPacketRule(e) {
     if (!report?.available) return;
     const query = find.value.toLowerCase().trim();
     const items = document.createDocumentFragment();
+    const labels = [...panel.querySelectorAll('th')].map(th => th.textContent);
     for (const e of report.events) {
       if (verdict.value && kind(e) !== verdict.value) continue;
       if (proto.value && !e.proto.startsWith(proto.value)) continue;
@@ -65,6 +63,7 @@ async function draftPacketRule(e) {
       draft.disabled = !!state.pending;
       cell.append(draft);
       row.append(cell);
+      for (const td of row.cells) td.dataset.label = labels[td.cellIndex];
       items.append(row);
     }
     rows.append(items);
@@ -97,7 +96,7 @@ async function draftPacketRule(e) {
   function refresh() {
     generation++;
     clearTimeout(timer);
-    if (!panel.open || !admin() || panel.hidden) {
+    if (!admin() || panel.hidden) {
       paused = false;
       report = null;
       rows.replaceChildren();
@@ -113,6 +112,6 @@ async function draftPacketRule(e) {
   }
   pause.onclick = () => { paused = !paused; refresh(); };
   find.oninput = verdict.onchange = proto.onchange = render;
-  panel.ontoggle = refresh;
+  panel.addEventListener('viewchange', refresh);
   document.addEventListener('visibilitychange', refresh);
 })();

@@ -44,13 +44,17 @@
     services.replaceChildren();
     // A successful response requires an authenticated database read and a
     // successful daemon status RPC. Never show cached green checks on failure.
-    for (const [name, ready] of [
-      [tr('Panel web', 'Web panel'), !!sample],
-      ['firewall404d', !!sample],
-      ['SQLite', !!sample],
-      ['NFLOG', sample?.liveLog],
+    for (const [name, ready, description] of [
+      [tr('Panel web', 'Web panel'), !!sample, tr('Akses dasbor', 'Dashboard access')],
+      ['firewall404d', !!sample, tr('Kontrol firewall', 'Firewall control')],
+      ['SQLite', !!sample, tr('Basis data panel', 'Panel database')],
+      ['NFLOG', sample?.liveLog, tr('Pencatatan paket', 'Packet logging')],
     ]) {
-      const row = el('div', name);
+      const row = el('div', '');
+      const title = el('div', '');
+      title.append(el('strong', name));
+      if (view.classList.contains('focused')) title.append(el('small', description));
+      row.append(title);
       const flag = el('span', ready ? tr('Aktif', 'Online') : sample ? unavailable() : tr('Tidak diketahui', 'Unknown'));
       flag.className = 'badge ' + (ready ? 'active' : 'off');
       row.append(flag);
@@ -88,7 +92,7 @@
     const top = Math.ceil(peak / step) * step;
     const y = v => floor - v / top * 140;
     chart.setAttribute('viewBox', '0 0 ' + w + ' 184');
-    for (const part of [0, 0.5, 1]) {
+    for (const part of [0, 0.25, 0.5, 0.75, 1]) {
       const level = y(top * part);
       svg('line', { x1: left, x2: right, y1: level, y2: level });
       svg('text', { x: 0, y: level + 4 }, rate(top * part));
@@ -97,13 +101,22 @@
     if (w >= 340) svg('text', { x: (left + right) / 2, y: 178, 'text-anchor': 'middle' }, '−' + seconds / 2 + ' s');
     svg('text', { x: right, y: 178, 'text-anchor': 'end' }, tr('Kini', 'Now'));
     for (const dir of ['in', 'out']) {
-      let path = '', move = true;
+      let path = '', area = '', start, end;
+      function finishSegment() {
+        if (start !== undefined) area += 'L' + end + ' ' + floor + 'H' + start + 'Z';
+        start = undefined;
+      }
       for (const p of points) {
         const v = p.link?.[dir];
-        if (!Number.isFinite(v)) { move = true; continue; }
-        path += (move ? 'M' : 'L') + p.x + ' ' + y(v);
-        move = false;
+        if (!Number.isFinite(v)) { finishSegment(); continue; }
+        const point = (start === undefined ? 'M' : 'L') + p.x + ' ' + y(v);
+        start ??= p.x;
+        end = p.x;
+        path += point;
+        area += point;
       }
+      finishSegment();
+      if (area) svg('path', { d: area, class: 'area-' + dir });
       if (path) svg('path', { d: path, class: dir });
       if (Number.isFinite(link[dir])) svg('circle', { cx: right, cy: y(link[dir]), r: 3, class: dir });
     }
@@ -193,11 +206,10 @@
     $('dashTime').textContent = tr('Memuat…', 'Loading…');
     renderVitals(null);
     drawChart();
-    poll(generation, false);
-    if (admin()) poll(generation, true);
+    if (!$('dashMiddle').hidden) poll(generation, false);
+    if (admin() && !$('dashConnections').hidden) poll(generation, true);
   }
 
-  $('dashBtn').onclick = () => navigate(false, false, false, true);
   select.onchange = drawChart;
   $('flowFilter').oninput = renderFlows;
   view.addEventListener('viewchange', sync);

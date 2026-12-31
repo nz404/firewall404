@@ -21,10 +21,25 @@ function drawGeo() {
     return;
   }
   if (saved) {
-    box.append(el('strong', saved.zone + ' · ' + saved.countries + ' · ' + saved.month + ' · ' +
-      saved.count.toLocaleString() + tr(' rentang', ' ranges')));
-    if (saved.month !== new Date().toISOString().slice(0,7))
-      box.append(el('p', tr('Data bulan sebelumnya masih aktif. Tinjau pembaruan.', 'An older release is active. Review an update.')));
+    const summary = el('dl', '');
+    summary.className = 'geoSummary';
+    for (const [name, value] of [
+      [tr('Zona', 'Zone'), saved.zone],
+      [tr('Arah', 'Direction'), saved.direction === 'out' ? tr('Keluar','Outbound') : tr('Masuk','Inbound')],
+      [tr('Negara', 'Countries'), saved.countries.split(',').join(', ')],
+      ['DB-IP', saved.month],
+      [tr('Rentang', 'Ranges'), saved.count.toLocaleString(language === 'id' ? 'id-ID' : 'en-GB')],
+    ]) {
+      const item = el('div', '');
+      item.append(el('dt', name), el('dd', value));
+      summary.append(item);
+    }
+    box.append(summary);
+    if (saved.month !== new Date().toISOString().slice(0,7)) {
+      const warning = el('p', tr('Data bulan sebelumnya masih aktif. Tinjau pembaruan.', 'An older release is active. Review an update.'));
+      warning.className = 'geoWarning';
+      box.append(warning);
+    }
   }
   box.append(el('p', tr(
     'Masuk memeriksa IP sumber di interface masuk. Keluar memeriksa IP tujuan di interface keluar. Berlaku untuk koneksi baru gateway dan trafik yang diteruskan. Lokasi IP bisa keliru, terutama melalui VPN atau proxy.',
@@ -69,6 +84,7 @@ function drawGeo() {
   }
   const bar = el('div', ''), progress = el('small','');
   bar.className = 'actions';
+  progress.setAttribute('role', 'status');
   const review = async g => {
     if (revision !== state.revision) throw Error(tr('Muat ulang','Reload'));
     const next = structuredClone(zones);
@@ -97,6 +113,6 @@ function drawGeo() {
   prepare.className = 'primary';
   bar.append(prepare);
   if (saved) bar.append(action(tr('Tinjau penonaktifan','Review turning off'), () => review(null),true));
-  box.append(grid, el('small', tr('Tinjau pembaruan setiap bulan. Jika unduhan gagal, data aktif tetap digunakan.',
+  box.append(el('h4', tr('Pilih 1–32 negara', 'Select 1–32 countries')), grid, el('small', tr('Tinjau pembaruan setiap bulan. Jika unduhan gagal, data aktif tetap digunakan.',
     'Review updates monthly. Failed downloads leave the active data in place.')), bar, progress);
 }

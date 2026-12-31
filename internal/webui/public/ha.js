@@ -5,7 +5,8 @@ async function drawHA() {
   const saved = zones?.ha, draft = {...saved};
   const status = el('div',''), actions = el('div','');
   actions.className = 'actions';
-  box.replaceChildren(el('h3',tr('Ketersediaan tinggi','High availability')),status);
+  status.className = 'moduleStatus';
+  box.replaceChildren(el('h3', 'Keepalived · conntrackd'), status);
   async function review(ha) {
     if (revision !== state.revision) throw Error(tr('Muat ulang','Reload'));
     const next = structuredClone(zones);
@@ -20,11 +21,19 @@ async function drawHA() {
       s.Maintenance ? tr('Pemeliharaan','Maintenance') : s.Active ? tr('Aktif','Active') : tr('Cadangan','Standby');
     const bar = el('div','');
     bar.className = 'ruleTitle';
-    bar.append(el('strong',role),action(tr('Segarkan','Refresh'),refresh));
+    const badge = el('span', role);
+    badge.className = 'badge ' + (s.Running && !s.Maintenance ? 'active' : 'off');
+    bar.append(badge,action(tr('Segarkan status','Refresh status'),refresh));
     status.replaceChildren(bar);
-    if (s.Error) status.append(el('p',s.Error));
+    if (s.Error) {
+      const warning = el('p',s.Error);
+      warning.className = 'status';
+      status.append(warning);
+    }
     if (!saved) return;
     const yes = tr('Ya','Yes'), no = tr('Tidak','No');
+    const metrics = el('dl', '');
+    metrics.className = 'haMetrics';
     for (const [title,value] of [
       [tr('Saksi tersambung','Witness online'),s.WitnessOnline],
       [tr('Pemegang izin','Lease holder'),s.Owner || '—'],
@@ -32,7 +41,12 @@ async function drawHA() {
       [tr('Kebijakan sama','Matching policy'),s.SamePolicy],
       [tr('Peer siap','Peer ready'),s.PeerReady],
       ['VRRP master',s.Master]
-    ]) status.append(el('p',title+' · '+(typeof value==='string'?value:value?yes:no)));
+    ]) {
+      const cell = el('div', '');
+      cell.append(el('dt', title), el('dd', typeof value === 'string' ? value : value ? yes : no));
+      metrics.append(cell);
+    }
+    status.append(metrics);
     actions.replaceChildren();
     if (state.pending) return;
     actions.append(action(saved.maintenance ? tr('Keluar dari pemeliharaan','Leave maintenance') :
