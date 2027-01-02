@@ -63,11 +63,21 @@ func decodeFlow(data []byte) (Flow, bool) {
 		return a.String()
 	}
 	f := Flow{Proto: strconv.Itoa(int(num[0])), Source: endpoint(src, attr(proto, nl.CTA_PROTO_SRC_PORT)), Destination: endpoint(dst, attr(proto, nl.CTA_PROTO_DST_PORT))}
+	f.Family = "ipv4"
+	if size == 16 {
+		f.Family = "ipv6"
+	}
 	if ttl := attr(attrs, nl.CTA_TIMEOUT); len(ttl) == 4 {
 		v := binary.BigEndian.Uint32(ttl)
 		f.TTL = &v
 	}
 	if status := attr(attrs, nl.CTA_STATUS); len(status) == 4 {
+		bits := binary.BigEndian.Uint32(status)
+		if bits&(1<<15) != 0 {
+			f.Offload = "hardware"
+		} else if bits&(1<<14) != 0 {
+			f.Offload = "flowtable"
+		}
 		f.State = "UNREPLIED"
 		if binary.BigEndian.Uint32(status)&2 != 0 {
 			f.State = "REPLIED"

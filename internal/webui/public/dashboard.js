@@ -122,7 +122,187 @@
     }
   }
 
+  const family = () => view.dataset.family;
+  const matches = (value, f) => !!value && value.includes(':') === (f === 'ipv6');
+  const ipHistory = [];
+  let ipData, detailsTimer;
+  const ipSelect = el('select','');
+  ipSelect.id = 'ipSelect';
+  ipSelect.setAttribute('aria-label','Interface');
+  const ipHeading = el('div','');
+  ipHeading.className = 'dashHead';
+  ipHeading.append(el('h3','Interface'),ipSelect);
+  const ipBody = el('div','');
+  $('ipDetails').append(ipHeading,ipBody);
+  ipSelect.onchange = () => { renderIP(); renderDetails(); };
+
+  function captureIP(sample) {
+    if (!sample?.Time || !sample.Links) { ipHistory.length=0; return; }
+    const prev = ipHistory.at(-1);
+    if (prev?.Time === sample.Time) return;
+    if (prev && (prev.Time > sample.Time || sample.Time-prev.Time > 10000)) ipHistory.length=0;
+    ipHistory.push(sample);
+    while (sample.Time-ipHistory[0].Time>60000 || ipHistory.length>31) ipHistory.shift();
+  }
+
+  function renderIP() {
+    const group = $('ipSummary');
+    group.replaceChildren();
+    if (group.hidden) return;
+    const name = family() ? ipSelect.value : select.value;
+    const latest = ipHistory.at(-1);
+    for (const f of family() ? [family()] : ['ipv4','ipv6']) {
+      const panel = el('section',''), heading = el('div','');
+      panel.className='panel ipCard';
+      panel.dataset.family=f;
+      heading.className='dashHead';
+      const title = 'IPv'+f.at(-1);
+      heading.append(el('h3',title+' · '+(name || 'n/a')));
+      if (!family() && admin()) {
+        const more = el('a',tr('Status','Status')+' →');
+        more.href='#/status/'+f;
+        more.setAttribute('aria-label','Status '+title);
+        heading.append(more);
+      }
+      panel.append(heading);
+      if (!family()) {
+        const active = ipData?.[0].Addresses?.filter(a=>a.Step.name===name && matches(a.Step.cidr,f)) || [];
+        const addr = el('small',active.map(a=>a.Step.cidr).join(' · ') || 'n/a');
+        addr.className='ipAddresses';
+        panel.append(addr);
+      }
+      const points = ipHistory.map((s,i) => {
+        const row = s.Links[name]?.[f], prev = ipHistory[i-1], old = prev?.Links[name]?.[f];
+        const point = {time:s.Time};
+        for (const dir of ['rx','tx']) {
+          const b = row?.[dir]?.bytes, a = old?.[dir]?.bytes;
+          if (Number.isFinite(a) && Number.isFinite(b) && b>=a && row[dir].packets>=old[dir].packets)
+            point[dir] = (b-a)*8000/(s.Time-prev.Time);
+        }
+        return point;
+      });
+      for (const dir of ['rx','tx']) {
+        const stats = latest?.Links[name]?.[f]?.[dir], speed = points.at(-1)?.[dir];
+        const row = el('div','');
+        row.className='ipNumbers '+dir;
+        const count = (n,unit) => Number.isFinite(n) ? n.toLocaleString(locale())+' '+unit : 'n/a';
+        row.append(el('strong',dir.toUpperCase()),el('b',Number.isFinite(speed)?rate(speed):'n/a'),
+          el('span',count(stats?.bytes,'B')),el('span',count(stats?.packets,tr('paket','packets'))));
+        panel.append(row);
+      }
+      const peak=Math.max(1,...points.flatMap(p=>[p.rx||0,p.tx||0]));
+      const plot=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      plot.setAttribute('viewBox','0 0 480 72');
+      plot.setAttribute('role','img');
+      plot.setAttribute('aria-label',title+' RX / TX · 60 s');
+      for (const dir of ['rx','tx']) {
+        const path=document.createElementNS(plot.namespaceURI,'path');
+        let d='', start=true;
+        for (const point of points) {
+          if (point[dir]===undefined) { start=true; continue; }
+          d+=(start?'M':'L')+(480-(latest.Time-point.time)*.008)+' '+(69-66*point[dir]/peak);
+          start=false;
+        }
+        path.setAttribute('class',dir);
+        path.setAttribute('d',d);
+        plot.append(path);
+        const last=points.at(-1)?.[dir];
+        if (last!==undefined) {
+          const dot=document.createElementNS(plot.namespaceURI,'circle');
+          dot.setAttribute('cx','477');
+          dot.setAttribute('cy',69-66*last/peak);
+          dot.setAttribute('r','3');
+          dot.setAttribute('class',dir);
+          plot.append(dot);
+        }
+      }
+      panel.append(plot,el('small','60 s · '+tr('Puncak','Peak')+' '+(points.some(p=>p.rx!=null || p.tx!=null)
+        ?rate(Math.max(...points.flatMap(p=>[p.rx||0,p.tx||0]))):'n/a')));
+      group.append(panel);
+    }
+    const note = el('small','');
+    const offloaded = table?.rows?.some(r=>r.offload && (!family() || family()===r.family));
+    note.textContent = offloaded || latest?.Flowtables
+      ? tr('Offload atau flowtable terdeteksi. Sebagian trafik mungkin tidak terhitung.',
+        'Offload or flowtables detected. Counters may miss traffic.')
+      : tr('Offload dapat melewati penghitung.','Offload may bypass counters.')+
+        (latest?.Flowtables==null?' · Flowtable n/a':'');
+    group.append(note);
+  }
+
+  function renderDetails() {
+    const f = family(), dev = ipSelect.value;
+    ipBody.replaceChildren();
+    if (!f) return;
+    if (!ipData) {ipBody.append(el('p','n/a')); return;}
+    const [inv,report] = ipData;
+    const link = inv.Links.find(l=>l.Name===dev);
+    const d=report.Devices?.[dev];
+    const ips=(inv.Addresses || []).filter(a=>a.Step.name===dev && matches(a.Step.cidr,f));
+    const routes=(inv.Routes || []).filter(r=>matches(r.Step.cidr,f));
+    const dns=d?.DNS?.filter(a=>matches(a,f));
+    const gateways=[...new Set([...(d?.Gateway || []).filter(a=>matches(a,f)),
+      ...routes.filter(r=>r.Step.name===dev && r.Step.cidr.endsWith('/0') && r.Table===254).map(r=>r.Step.gateway).filter(Boolean)])];
+    const profile=report.Profiles?.find(p=>p.Profile.device===dev && p.Online && p.ID===d?.UUID);
+    const settings=profile?.[f==='ipv4'?'V4':'V6'];
+    const lease=d?.[f==='ipv4'?'Lease4':'Lease6'];
+    const duration=d?.[f==='ipv4'?'Duration4':'Duration6'];
+    const summary=el('div','');
+    summary.className='zoneRow';
+    const addr=ips.map(a=>a.Step.cidr);
+    const stateText = !link ? 'n/a' : !link.Up || link.Status==='down' ? tr('Terputus','Down') :
+      addr.length ? tr('Alamat aktif','Address assigned') : tr('Tanpa alamat','No address');
+    for (const [key,val] of [['Status',stateText],['Gateway',gateways.join(', ')],['DNS',dns?.join(', ')],
+      [tr('Konfigurasi','Configuration'),settings?.mode==='dhcp' ? (f==='ipv4'?'DHCP':'DHCPv6 + RA') : settings?.mode],
+      [tr('Lease berakhir','Lease expiry'),lease ? new Date(lease*1000).toLocaleString(locale()) : null],
+      [tr('Durasi lease','Lease duration'),duration ? duration+' s' : null],
+      ...(f==='ipv6'?[[tr('Prefiks delegasi','Delegated prefix'),d?.DelegatedPrefix]]:[])]) {
+      const cell=el('div','');
+      cell.append(el('small',key),el('div',val || 'n/a'));
+      summary.append(cell);
+    }
+    ipBody.append(summary);
+    function listing(title,columns,rows) {
+      ipBody.append(el('h3',title));
+      if (!rows?.length) {ipBody.append(el('small',rows ? tr('Tidak ada entri','No entries'):'n/a'));return;}
+      const grid=el('table',''),head=el('thead',''),body=el('tbody',''),labels=el('tr','');
+      for (const col of columns) labels.append(el('th',col));
+      head.append(labels);
+      for (const values of rows) {
+        const row=el('tr','');
+        values.forEach((v,i)=>{const cell=el('td',v===0?'0':v || 'n/a'); cell.dataset.label=columns[i]; row.append(cell);});
+        body.append(row);
+      }
+      grid.append(head,body);
+      ipBody.append(grid);
+    }
+    listing(tr('Alamat','Addresses'),['IP / Prefix',tr('Sumber','Source'),tr('Waktu aktif alamat','Address uptime')],ips.map(a=>{
+      const age=report.Ages?.[link?.Index+'/'+a.Step.cidr.split('/')[0]];
+      return [a.Step.cidr,a.Origin,age==null ? null : age.toLocaleString(locale())+' s'];
+    }));
+    listing(tr('Tabel routing','Routing table'),[tr('Tujuan','Destination'),'Gateway',tr('Metrik','Metric'),tr('Tabel','Table'),tr('Sumber','Source')],
+      routes.filter(r=>r.Step.name===dev).map(r=>[r.Step.cidr,r.Step.gateway,r.Step.metric,r.Table,r.Origin]));
+    listing((f==='ipv4'?'ARP':'NDP')+(report.Limited?' · '+tr('Sebagian data','Partial sample'):''),
+      ['IP','MAC','Status'],report.Neighbors?.filter(n=>n.Index===link?.Index && matches(n.Address,f)).map(n=>[n.Address,n.MAC,n.State]));
+  }
+
+  async function pollDetails(id) {
+    const [inv,report] = await Promise.all([api('inventory').catch(()=>null),family()?api('ipstatus').catch(()=>null):null]);
+    if (generation!==id || $('ipSummary').hidden) return;
+    ipData=inv?[inv,report || {}]:null;
+    const names=inv?.Links.map(l=>l.Name) || [];
+    const prev=ipSelect.value;
+    if (family() && (names.length!==ipSelect.length || names.some((s,i)=>ipSelect.options[i].value!==s))) {
+      ipSelect.replaceChildren(...names.map(s=>new Option(s,s)));
+      ipSelect.value=names.includes(prev)?prev:names.includes(select.value)?select.value:names.find(s=>s!=='lo')||names[0]||'';
+    }
+    renderDetails();
+    renderIP();
+    detailsTimer=setTimeout(()=>pollDetails(id),10000);
+  }
+
   function renderMetrics(data) {
+    captureIP(data.ip);
     renderVitals(data);
     const names = data.links.map(link => link.name);
     const previous = select.value;
@@ -138,6 +318,7 @@
       samples = samples.filter(s => data.time - s.time <= 60000).slice(-31);
     }
     drawChart();
+    renderIP();
     $('dashTime').textContent = tr('Diperbarui ', 'Updated ') + new Date(data.time).toLocaleTimeString(locale());
   }
 
@@ -145,14 +326,16 @@
     const rows = $('flowRows');
     rows.replaceChildren();
     if (!table?.available) {
-      $('flowStatus').textContent = table ? tr('Conntrack tidak tersedia', 'Conntrack unavailable') : '';
+      $('flowStatus').textContent = family() ? 'Conntrack · n/a' : table ? tr('Conntrack tidak tersedia', 'Conntrack unavailable') : '';
       return;
     }
     const filter = $('flowFilter').value.trim().toLowerCase();
     const fragment = document.createDocumentFragment();
     const labels = [...$('dashConnections').querySelectorAll('th')].map(th => th.textContent);
-    for (const f of table.rows) {
-      const cells = [f.proto, f.source, f.destination, f.state || missing, f.ttl == null ? missing : f.ttl + ' s'];
+    const scoped = family() ? table.rows.filter(f=>f.family===family()) : table.rows;
+    for (const f of scoped) {
+      const empty = family() ? 'n/a' : missing;
+      const cells = [f.proto, f.source, f.destination, f.state || empty, f.ttl == null ? empty : f.ttl + ' s'];
       if (!cells.join(' ').toLowerCase().includes(filter)) continue;
       const row = document.createElement('tr');
       for (const [i, value] of cells.entries()) {
@@ -163,7 +346,7 @@
       fragment.append(row);
     }
     rows.append(fragment);
-    $('flowStatus').textContent = 'Conntrack · ' + rows.childElementCount + ' / ' + table.rows.length +
+    $('flowStatus').textContent = 'Conntrack · ' + rows.childElementCount + ' / ' + scoped.length +
       (table.limited ? tr(' · Sebagian data', ' · Partial sample') : '') +
       tr(' · Setiap 5 detik', ' · Every 5 seconds');
   }
@@ -172,7 +355,7 @@
     try {
       const data = await api(flows ? 'conntrack' : 'dashboard');
       if (generation !== id) return;
-      if (flows) { table = data; renderFlows(); }
+      if (flows) { table = data; renderFlows(); renderIP(); }
       else renderMetrics(data);
     } catch (err) {
       if (generation !== id) return;
@@ -182,6 +365,8 @@
         $('flowStatus').textContent = err.message;
       } else {
         samples = [];
+        ipHistory.length=0;
+        renderIP();
         renderVitals(null);
         drawChart();
         $('dashTime').textContent = err.message;
@@ -196,21 +381,27 @@
     generation++;
     clearTimeout(metricsTimer);
     clearTimeout(flowsTimer);
+    clearTimeout(detailsTimer);
+    ipData=null;
+    ipBody.replaceChildren();
+    $('ipSummary').replaceChildren();
     table = null;
     renderFlows();
     if (view.hidden || document.hidden || $('app').hidden) {
       samples = [];
+      ipHistory.length=0;
       chart.replaceChildren();
       return;
     }
     $('dashTime').textContent = tr('Memuat…', 'Loading…');
     renderVitals(null);
     drawChart();
+    if (!$('ipSummary').hidden) pollDetails(generation);
     if (!$('dashMiddle').hidden) poll(generation, false);
     if (admin() && !$('dashConnections').hidden) poll(generation, true);
   }
 
-  select.onchange = drawChart;
+  select.onchange = () => { drawChart(); renderIP(); };
   $('flowFilter').oninput = renderFlows;
   view.addEventListener('viewchange', sync);
   document.addEventListener('visibilitychange', sync);

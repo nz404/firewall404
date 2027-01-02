@@ -1,6 +1,6 @@
 NFPM ?= nfpm
 ARCH ?= amd64
-BINARIES := firewall404 firewall404d firewall404ctl firewall404-migrate
+BINARIES := firewall404 firewall404d firewall404ctl firewall404-migrate firewall404-update
 export ARCH NFPM
 
 .PHONY: all build test packages tools FORCE

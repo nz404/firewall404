@@ -17,6 +17,7 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     let signedIn = false;
     const user = { user: 'admin', role: 'admin', lang: 'en', theme: 'light', csrf: 'test', remainingMs: 600000, appVersion };
     const replies = {
+      'software/check': {versions:['2.2.3','2.2.0'],armed:true},
       history: {entries: [
         {id: 2, at: '2026-12-27 13:22:03', actor: 'admin', operation: 'backend'},
         {id: 1, at: '2026-12-27 11:03:11', actor: 'system', operation: 'baseline'},
@@ -42,6 +43,8 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
         users: [{id:1,username:'admin',role:'admin',totp_enabled:false},
           {id:2,username:'operator',role:'viewer',totp_enabled:true}],
         policy: { backend: 'auto', minutes: 10, attempts: 5, retention: 0 } },
+      ipstatus: {Devices:{eth0:{State:100,DNS:['192.0.2.53','2001:db8::53']}},Neighbors:[{Index:2,Address:'192.0.2.3',MAC:'02:00:00:00:00:03',State:'REACHABLE'},{Index:2,Address:'2001:db8::3',State:'STALE'}]},
+      uplinks: {Devices:{wan0:{State:30},wan1:{State:100,UUID:'external'}}},
       inventory: { Links: [{ Name: 'eth0', Type: 'device', Status:'down', MTU:1500, RX: 12, TX: 41, RXPackets: 3, TXPackets: 4, Owner: 'NetworkManager' }], Routes: [], Addresses: [] },
     };
     await page.route('**/*', async route => {
@@ -62,11 +65,23 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
       if (op === 'packets') reads++;
       if (req.method() !== 'GET') writes++;
       let result = replies[op];
+      if (op === 'diagnostic') {
+        const q = req.postDataJSON();
+        result = {status:'ok',text:'<img src=x> sample'};
+        if (q.tool === 'services') result = {status:'ok',checks:{web:'ok',daemon:'ok',routing:'off'}};
+        if (q.tool === 'health') result = {status:'ok',checks:{gateway:'ok',internet:'failed',dnsLookup:'ok',disk:'ok',ram:'ok',web:'ok',daemon:'ok',clock:'ok'},usage:{disk:38,ram:51}};
+        if (q.tool === 'report') result = {status:'ok',text:'Firewall 404\ninternet: failed'};
+        if (q.tool === 'restart') assert.fail('Cancelled restart was submitted');
+        if (q.tool === 'tcp') assert.deepEqual(q,{tool:'tcp',family:'6',host:'2001:db8::10',port:'443'});
+      }
       if (op === 'history/read') result = {version: 6, backend: req.postDataJSON().id === 2 ? 'iptables' : 'auto', rules: [], aliases: []};
       if (op === 'dashboard') {
         dashboardReads++;
         result = {
           time: Date.UTC(2026, 11, 27) + dashboardReads * 2000,
+          ip: missing?null:{Time:dashboardReads*2000,Flowtables:true,Links:{eth0:{
+            ipv4:{rx:{bytes:dashboardReads*100,packets:dashboardReads},tx:{bytes:0,packets:0}},
+            ipv6:{rx:{bytes:dashboardReads*200,packets:dashboardReads},tx:{bytes:43,packets:1}}}}},
           memory: {used: 536870912, total: 1073741824}, disk: missing ? null : {used: 3221225472, total: 10737418240},
           cpu: 18.7, uptime: 104985, liveLog: !missing, links: [
             {name: 'eth0', rx: 23708022, tx: 12414533, in: [4,2,6,3,8,5,7,4][dashboardReads % 8] * 800000, out: [3,5,2,4,3][dashboardReads % 5] * 280000},
@@ -77,8 +92,8 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
       if (op === 'conntrack') {
         conntrackReads++;
         result = missing ? {available: false} : {available: true, limited: true, rows: [
-          {proto: 'TCP', source: '[2001:db8::2]:48209', destination: '[2001:db8::1]:443', state: 'ESTABLISHED', ttl: 33},
-          {proto: 'UDP', source: '192.0.2.2:45844', destination: '192.0.2.1:53', state: 'REPLIED', ttl: 24},
+          {family:'ipv6',proto: 'TCP', source: '[2001:db8::2]:48209', destination: '[2001:db8::1]:443', state: 'ESTABLISHED', ttl: 33},
+          {family:'ipv4',proto: 'UDP', source: '192.0.2.2:45844', destination: '192.0.2.1:53', state: 'REPLIED', ttl: 24},
         ]};
       }
       if (op === 'ha') result = replies.ha || {Running:false};
@@ -278,13 +293,17 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('ArrowDown');
     await snap('desktop-menu');
-    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await page.waitForSelector('#rulesView:not([hidden])');
-    await page.waitForURL('**/#/firewall/nat');
+    await page.waitForURL('**/#/firewall/rules');
+    assert.equal(await page.locator('a[href="#/firewall/nat"]').count(),0);
+    await page.evaluate(() => { location.hash = '#/firewall/nat'; });
+    await page.waitForURL('**/#/firewall/rules?type=nat');
     await page.reload();
-    await page.waitForSelector('#rulesView:not([hidden]) h2:text-is("NAT")');
-    assert.equal(await page.innerText('#crumbs strong'), 'NAT');
+    await page.waitForSelector('#rulesView:not([hidden]) h2:text-is("Rules & NAT")');
+    assert.equal(await page.innerText('#crumbs strong'), 'Rules & NAT');
+    assert.equal(await page.inputValue('#ruleTypeFilter'),'nat');
+    assert.equal(await page.getAttribute('#firewallTabs [aria-current]','href'),'#/firewall/rules');
     await visit('help/docs');
     await page.waitForSelector('#docsView');
     assert.equal(await page.locator('#guideList a').count(),5);
@@ -299,8 +318,9 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     await snap('help-docs-mobile');
     await page.setViewportSize({width:1366,height:820});
     await page.waitForSelector('#primaryNav:not([hidden])');
-    await visit('firewall/nat');
+    await visit('firewall/rules');
     await page.waitForSelector('#rulesView:not([hidden])');
+    await page.selectOption('#ruleTypeFilter','nat');
     await visit('help/about');
     await page.waitForSelector('#aboutView');
     await snap('about');
@@ -310,7 +330,8 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     await page.setViewportSize({width:1366,height:820});
     assert.equal(await page.innerText('#aboutVersion'), 'v' + appVersion);
     await page.goBack();
-    await page.waitForSelector('#rulesView:not([hidden]) h2:text-is("NAT")');
+    await page.waitForSelector('#rulesView:not([hidden]) h2:text-is("Rules & NAT")');
+    assert.equal(await page.inputValue('#ruleTypeFilter'),'nat');
     await page.goForward();
     await page.waitForSelector('#aboutView');
     await page.focus('#dashBtn');
@@ -323,12 +344,16 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     assert.equal(await page.locator('#flowRows tr').count(), 1);
     await page.fill('#flowFilter', '');
     await page.waitForFunction(() => document.querySelector('#dashChart path.in')?.getAttribute('d').includes('L'));
+    assert.equal(await page.locator('#ipSummary .ipCard').count(),2);
+    await page.waitForFunction(()=>document.querySelector('#ipSummary path.rx')?.getAttribute('d').includes('L'));
+    assert.match(await page.innerText('#ipSummary'),/Offload/);
     await page.locator('#flowFilter').blur();
     // Capture multiple samples from the normal polling loop for README charts.
     if (process.env.FW404_SCREENSHOTS) await page.waitForTimeout(16000);
     for (const width of [320, 375, 768, 1024, 1152, 1366]) {
       await page.setViewportSize({width, height: 900});
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'dashboard ' + width);
+      await page.evaluate(()=>scrollTo(0,0));
       if (process.env.FW404_SCREENSHOTS && [375, 1366].includes(width))
         await page.screenshot({path: path.join(process.env.FW404_SCREENSHOTS, 'dashboard-' + width + '.png'), fullPage: true});
     }
@@ -359,6 +384,7 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     await page.waitForSelector('#dashChart path.in', { state: 'attached' });
     await page.selectOption('#dashLink', 'eth1');
     assert.equal(await page.innerText('#rxRate'), '0 b/s');
+    assert.match(await page.innerText('#ipSummary'),/n\/a/);
     assert.equal(writes, 0);
     const originalState = replies.state;
     const baseRule = { enabled:true, family:'ipv4', proto:'tcp', in_if:'eth0', grp:'Edge', note:'' };
@@ -389,7 +415,12 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     await page.fill('#find','legacy');
     assert.equal(await page.locator('#list li').count(),1);
     await page.fill('#find','');
-    await firewallTab('nat');
+    await page.selectOption('#ruleTypeFilter','filter');
+    assert.equal(await page.locator('#list .ruleKind').count(),2);
+    await page.click('#add');
+    assert.equal(await page.inputValue('#editor [name=type]'),'filter');
+    await page.click('#cancel');
+    await page.selectOption('#ruleTypeFilter','nat');
     assert.equal(await page.locator('#list li').count(),1);
     assert.match(await page.innerText('#list'),/192.0.2.10:443/);
     assert.equal(await page.locator('#list button[aria-label]').count(),0);
@@ -398,7 +429,12 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     assert.equal(await page.inputValue('#editor [name=type]'),'dnat');
     await snap('nat-editor');
     await page.click('#cancel');
+    await page.fill('#find','legacy');
+    await page.click('#list .empty button');
+    assert.equal(await page.inputValue('#ruleTypeFilter'),'all');
+    assert.equal(await page.locator('#list .ruleKind').count(),3);
     await firewallTab('schedules');
+    assert.equal(await page.isVisible('#ruleTypeFilter'),false);
     assert.equal(await page.locator('#list .planned').count(),1);
     assert.match(await page.innerText('#list'),/Starts/);
     await snap('schedules');
@@ -420,11 +456,15 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     await page.setViewportSize({width:375,height:750});
     await checkWidth();
     await snap('linux-mobile');
-    for (const tab of ['aliases','schedules','nat','rules']) {
+    for (const tab of ['aliases','schedules','rules']) {
       await firewallTab(tab);
       await checkWidth();
       await snap(tab + '-mobile');
     }
+    await page.selectOption('#ruleTypeFilter','nat');
+    await checkWidth();
+    await snap('nat-mobile');
+    await page.selectOption('#ruleTypeFilter','all');
     await page.locator('#list').scrollIntoViewIfNeeded();
     await snap('rule-list-mobile');
     assert.equal(writes,0);
@@ -438,7 +478,7 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     replies.inventory = {
       Managers:['NetworkManager'],
       Links:[
-        {...device, Name:'eth0', MAC:'02:00:00:00:00:01'},
+        {...device, Name:'eth0', Index:2, MAC:'02:00:00:00:00:01'},
         {...device, Name:'eth1', Status:'down', MAC:'02:00:00:00:00:02'},
         {...device, Name:'vlan20', Type:'vlan', Parent:'eth1', VLAN:20, Owner:'Firewall 404'},
         {...device, Name:'br-lab', Type:'bridge', Status:'down', Up:false, Owner:'Firewall 404'},
@@ -469,19 +509,22 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     }
     for (const width of [1366,375]) {
       await page.setViewportSize({width,height:850});
-      for (const tab of ['overview','zones','addresses','routes','vlan-bridge']) {
+      for (const tab of ['overview','zones','ipv4','ipv6','vlan-bridge']) {
         await interfaceTab(tab);
         await checkWidth();
         await snap(tab + '-' + width);
-        if (tab === 'routes') {
-          assert.equal(await page.locator('#netList li:first-child button').count(),0);
+        if (tab === 'ipv6') {
+          assert.doesNotMatch(await page.innerText('#netList'),/192\.0\.2\./);
+          assert.match(await page.innerText('#netList'),/2001:db8:20::1/);
           await page.click('#netList li:last-child button:first-child');
           assert.equal(await page.inputValue('#netFields [name=gateway]'),'2001:db8:20::2');
           await checkWidth();
           await page.click('#netClose');
-        } else if (tab === 'addresses') {
-          assert.match(await page.innerText('#netList'),/2001:db8:20::1/);
-          await page.click('#netAdd button');
+        } else if (tab === 'ipv4') {
+          assert.match(await page.innerText('#netList'),/192\.0\.2\.1/);
+          assert.doesNotMatch(await page.innerText('#netList'),/2001:db8/);
+          assert.equal(await page.locator('#netList li:first-child button').count(),0);
+          await page.click('#netAdd button:first-child');
           assert.equal(await page.inputValue('#netFields [name=name]'),'vlan20');
           await page.click('#netClose');
         } else if (tab === 'vlan-bridge') {
@@ -494,6 +537,27 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
         }
       }
     }
+    replies.inventory.Addresses.push({Step:{name:'eth0',cidr:'192.0.2.10/24'},Origin:'DHCP'},
+      {Step:{name:'eth0',cidr:'2001:db8::10/64'},Origin:'static'});
+    replies.inventory.Routes.push({Step:{name:'eth0',cidr:'::/0',gateway:'fe80::1',metric:100},Table:254,Origin:'static'});
+    replies.ipstatus.Ages={'2/192.0.2.10':123,'2/2001:db8::10':456};
+    for (const key of ['ipv4','ipv6']) {
+      await visit('status/'+key);
+      await page.selectOption('#ipSelect','eth0');
+      await page.waitForSelector('#flowRows tr');
+      assert.equal(await page.locator('#flowRows tr').count(),1);
+      assert.match(await page.innerText('#flowRows'),key==='ipv4'?/192\.0\.2/:/2001:db8/);
+      await page.waitForFunction(k=>document.querySelector('#ipDetails').innerText.includes(k),key==='ipv4'?'ARP':'NDP');
+      const info=await page.innerText('#ipDetails');
+      assert.match(info,key==='ipv4'?/192\.0\.2\.53/:/2001:db8::53/);
+      assert.doesNotMatch(info,key==='ipv4'?/2001:db8/:/192\.0\.2/);
+      await checkWidth();
+      await page.waitForSelector('#ipSummary h3');
+      assert.match(info,key==='ipv4'?/123 s/:/456 s/);
+      await page.evaluate(()=>scrollTo(0,0));
+      await snap('status-'+key+'-mobile',true);
+    }
+    await visit('interfaces/vlan-bridge');
     await page.reload();
     await page.waitForSelector('#interfaceTabs a[aria-current][href="#/interfaces/vlan-bridge"]');
     await page.waitForSelector('#netList li');
@@ -514,6 +578,8 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     assert.equal(await page.innerText('#diskValue'), '—');
     assert.equal(await page.locator('#dashServices .active').count(), 3);
     missing = false;
+    // Simulate a later patch to exercise both directions within the approved series.
+    user.appVersion = '2.2.1';
     await visit('system/general');
     await page.waitForSelector('#appVersion:not(:empty)');
     const settingsWrites = writes;
@@ -523,7 +589,20 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
       await page.waitForSelector(selector + '[aria-current=page]');
       assert.equal(await page.innerText('#crumbs strong'), await page.innerText(selector));
     }
-    assert.equal(await page.locator('#systemTabs a').count(),8);
+    assert.equal(await page.locator('#systemTabs a').count(),9);
+    await systemTab('update');
+    await page.click('#software button');
+    await page.waitForSelector('#softwareTarget');
+    assert.equal(await page.innerText('#softwareInstall'),'Upgrade');
+    await page.selectOption('#softwareTarget','2.2.0');
+    assert.equal(await page.innerText('#softwareInstall'),'Downgrade');
+    await page.click('#softwareInstall');
+    await page.waitForSelector('#auth [name=password]');
+    await page.click('#abort');
+    assert.equal(writes,settingsWrites + 1);
+    user.appVersion = appVersion;
+    replies['software/check'].versions = ['2.2.3'];
+    await systemTab('general');
     await page.fill('#passwordChange [name=newPassword]','temporary');
     await systemTab('users');
     assert.equal(await page.inputValue('#passwordChange [name=newPassword]'),'');
@@ -538,7 +617,7 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     assert.equal(await page.locator('#notifications input').first().inputValue(),'');
     for (const width of [1366,375]) {
       await page.setViewportSize({width,height:910});
-      for (const slug of ['users','security','sessions','notifications','policy','advanced','general']) {
+      for (const slug of ['users','security','sessions','notifications','policy','update','advanced','general']) {
         await systemTab(slug);
         await checkWidth();
         assert.equal(await page.locator('#panes > section:visible').count(),1);
@@ -571,7 +650,7 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     await page.waitForSelector('#appVersion:not(:empty)');
     assert.equal(await page.locator('#rulesView #historyPanel').count(),1);
     assert.equal(await page.locator('#rulesView #backups').count(),1);
-    assert.equal(writes,settingsWrites + 2); // Compare reads two versions using POST.
+    assert.equal(writes,settingsWrites + 3); // One catalog check and two history reads.
     await systemTab('security');
     replies['2fa/setup'] = {
       secret:'mock-enrollment',
@@ -797,6 +876,136 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     await snap('cake-active-mobile');
     delete replies.shaping;
     delete replies.state.zones.shaping;
+    await visit('interfaces/ipv6');
+    const uplink = page.locator('#uplinkPanel');
+    await uplink.locator('form').waitFor();
+    assert.equal(await uplink.locator('[name=address]').isVisible(),false);
+    await uplink.locator('[name=mode]').selectOption('dhcp');
+    await uplink.locator('[name=pd]').fill('56');
+    const v6Preview=page.waitForRequest(r=>r.url().includes('network/preview'));
+    await uplink.locator('.primary').click();
+    const v6Body=(await v6Preview).postDataJSON().network.uplink;
+    assert.equal(v6Body.ip.family,'ipv6');
+    assert.equal(v6Body.ip.pd,56);
+    assert.deepEqual(v6Body.profile,{device:'wan0'});
+    await page.click('#netReview [value=cancel]');
+    await visit('interfaces/ipv4');
+    await uplink.locator('option[value=PPPoE]').waitFor({state:'attached'});
+    assert.equal(await uplink.locator('option[value=PPPoE]').isDisabled(),true);
+    await uplink.locator('[name=mode]').selectOption('static');
+    assert.equal(await uplink.locator('[name=pd]').isVisible(),false);
+    await uplink.locator('[name=address]').fill('192.0.2.20/24');
+    await uplink.locator('[name=gateway]').fill('192.0.2.1');
+    await uplink.locator('summary').first().click();
+    await uplink.locator('[name=dns]').fill('192.0.2.1');
+    for (const width of [1366,390]) {
+      await page.setViewportSize({width,height:900});
+      assert.ok(await uplink.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+      await page.evaluate(()=>scrollTo(0,0));
+      await snap('ipv4-editor-'+width,true);
+    }
+    const previewWAN = page.waitForRequest(r=>r.url().includes('network/preview'));
+    await uplink.locator('.primary').click();
+    const profile = (await previewWAN).postDataJSON().network.uplink.ip;
+    assert.equal(profile.family,'ipv4');
+    assert.equal(profile.address,'192.0.2.20/24');
+    assert.equal(profile.ipv6,undefined);
+    assert.equal(profile.pd,undefined);
+    await page.click('#netReview [value=cancel]');
+    await uplink.locator('select').first().selectOption('wan1');
+    assert.equal(await uplink.locator('form').count(),0);
+    replies.state.zones.groups[1].interfaces.push('fwppp0');
+    replies.uplinks.PPP=true;
+    replies.uplinks.L2TP=true;
+    replies.uplinks.PPTP=true;
+    replies.uplinks.Modem=true;
+    replies.uplinks.IPsec=true;
+    replies.inventory.Links.push({Name:'ispbase',Type:'device',Owner:'external',Up:true});
+    replies.state.zones.groups[1].interfaces.push('ispbase');
+    replies.inventory.Links.push({Name:'isp404',Type:'vlan',Owner:'Firewall 404',Up:true});
+    await page.click('#netRefresh');
+    await uplink.locator('select').first().selectOption('fwppp0');
+    await uplink.locator('[name=parent]').selectOption('isp404');
+    await uplink.locator('[name=user]').fill('subscriber');
+    await uplink.locator('[name=ispPassword]').fill('example-isp-secret');
+    assert.equal(await uplink.locator('[name=address]').count(),0);
+    const previewPPP=page.waitForRequest(r=>r.url().includes('network/preview'));
+    await uplink.locator('.primary').click();
+    const previewBody=(await previewPPP).postDataJSON();
+    assert.equal(previewBody.network.uplink.profile.parent,'isp404');
+    assert.equal(previewBody.network.uplink.profile.mode,'pppoe');
+    assert.equal(previewBody.network.uplink.replaceSecret,true);
+    assert.ok(!JSON.stringify(previewBody).includes('example-isp-secret'));
+    assert.equal(await uplink.locator('[name=ispPassword]').inputValue(),'');
+    await page.click('#netReview [value=cancel]');
+    await uplink.locator('[name=pppMode]').selectOption('l2tp');
+    await uplink.locator('[name=parent]').selectOption('ispbase');
+    await uplink.locator('[name=server]').fill('198.51.100.1');
+    await uplink.locator('[name=user]').fill('subscriber');
+    await uplink.locator('[name=ispPassword]').fill('example-isp-secret');
+    assert.equal(await uplink.locator('[name=ac]').isVisible(),false);
+    assert.equal(await uplink.locator('[name=ispPSK]').isVisible(),false);
+    await uplink.locator('[name=ipsec]').check();
+    await uplink.locator('[name=ispPSK]').fill('example-psk-secret');
+    const reviewL2=page.waitForRequest(r=>r.url().includes('network/preview'));
+    await uplink.locator('.primary').click();
+    const l2=(await reviewL2).postDataJSON();
+    assert.equal(l2.network.uplink.profile.mode,'l2tp');
+    assert.equal(l2.network.uplink.profile.ipsec,true);
+    assert.ok(!JSON.stringify(l2).includes('secret'));
+    assert.equal(await uplink.locator('[name=ispPSK]').inputValue(),'');
+    await page.click('#netReview [value=cancel]');
+    await uplink.locator('[name=pppMode]').selectOption('pptp');
+    await uplink.getByText(/PPTP is insecure even with MPPE/).waitFor();
+    const risk=uplink.locator('[name=acceptPPTP]');
+    assert.equal(await risk.isChecked(),false);
+    assert.equal(await risk.evaluate(e=>e.validity.valueMissing),true);
+    assert.equal(await uplink.locator('[name=ipsec]').isVisible(),false);
+    assert.equal(await uplink.locator('[name=ispPSK]').isVisible(),false);
+    await uplink.locator('[name=parent]').selectOption('ispbase');
+    await uplink.locator('[name=server]').fill('198.51.100.1');
+    await uplink.locator('[name=user]').fill('legacy');
+    await uplink.locator('[name=ispPassword]').fill('example-isp-secret');
+    await risk.check();
+    const reviewPT=page.waitForRequest(r=>r.url().includes('network/preview'));
+    await uplink.locator('.primary').click();
+    const pt=(await reviewPT).postDataJSON().network.uplink;
+    assert.equal(pt.profile.mode,'pptp');
+    assert.equal(pt.acceptPPTP,true);
+    assert.equal(pt.profile.ipsec,false);
+    assert.equal(pt.secret,undefined);
+    assert.equal(await uplink.locator('[name=ispPassword]').inputValue(),'');
+    await page.click('#netReview [value=cancel]');
+    await uplink.locator('[name=pppMode]').selectOption('modem');
+    assert.equal(await uplink.locator('[name=parent]').isVisible(),false);
+    assert.equal(await uplink.locator('[name=server]').isVisible(),false);
+    await uplink.locator('[name=serial]').fill('/dev/ttyUSB2');
+    await uplink.locator('[name=apn]').fill('isp.lab');
+    const sim=uplink.locator('[name=simPIN]');
+    await sim.fill('123');
+    assert.equal(await sim.evaluate(e=>e.validity.patternMismatch),true);
+    await sim.fill('632819');
+    const reviewModem=page.waitForRequest(r=>r.url().includes('network/preview'));
+    await uplink.locator('.primary').click();
+    const modem=(await reviewModem).postDataJSON().network.uplink;
+    assert.equal(modem.profile.mode,'modem');
+    assert.equal(modem.profile.dial,'*99#');
+    assert.equal(modem.profile.serial,'/dev/ttyUSB2');
+    assert.equal(modem.replaceSecret,true);
+    assert.equal(JSON.stringify(modem).includes('632819'),false);
+    assert.equal(await sim.inputValue(),'');
+    await page.click('#netReview [value=cancel]');
+    replies.inventory.Links.splice(-2);
+    replies.state.zones.groups[1].interfaces.splice(-2);
+    replies.uplinks.Profiles = [{ID:'owned',Online:true,Profile:{mode:'dhcp',device:'wan0',metric:100}}];
+    replies.uplinks.Devices.wan0 = {State:100,UUID:'owned',IP:['192.0.2.50/24'],DNS:['192.0.2.1']};
+    await page.click('#netRefresh');
+    await uplink.locator('select').first().selectOption('wan0');
+    await uplink.getByText('192.0.2.50/24').waitFor();
+    await visit('interfaces/overview');
+    await uplink.getByRole('button',{name:'Reconnect',exact:true}).waitFor();
+    await uplink.getByRole('button',{name:'Disconnect',exact:true}).click();
+    await page.click('#netReview [value=cancel]');
     await visit('interfaces/multi-wan');
     const wan = page.locator('#wanPanel');
     assert.equal(await wan.locator('.actions .badge').count(),2);
@@ -940,7 +1149,7 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     await page.waitForSelector('#protectReview');
     for (const id of ['ip','lan','dmz']) assert.equal(await page.inputValue('#protect-' + id), 'off');
     assert.equal(await page.locator('#protectionPanel input:checked').count(), 0);
-    assert.equal(await page.locator('#firewallTabs a').count(),8);
+    assert.equal(await page.locator('#firewallTabs a').count(),7);
     assert.equal(await page.getAttribute('#firewallTabs [aria-current]','href'),'#/firewall/protection');
     const extraControls = page.locator('#protectionPanel .protectToggle input').first();
     assert.ok(await extraControls.isDisabled());
@@ -1194,6 +1403,35 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     assert.equal(await page.inputValue('#zonePanel .zoneRow input[placeholder="IP / CIDR"]'), '192.0.2.2');
     assert.equal(await page.locator('#zonePanel .zoneRow select').nth(2).inputValue(), 'drop');
     assert.equal(writes, before);
+    await visit('diagnostics/probes');
+    await page.selectOption('#diagnosticPanel [name=tool]','tcp');
+    await page.selectOption('#diagnosticPanel [name=family]','6');
+    await page.fill('#diagnosticPanel [name=host]','2001:db8::10');
+    await page.fill('#diagnosticPanel [name=port]','443');
+    await snap('diagnostics-probes');
+    await page.click('#diagnosticPanel .primary');
+    await page.waitForSelector('#diagnosticPanel pre');
+    assert.equal(await page.locator('#diagnosticPanel img').count(),0);
+    assert.match(await page.innerText('#diagnosticPanel pre'),/<img/);
+    await visit('diagnostics/services');
+    await page.click('#diagnosticPanel .primary');
+    await page.locator('#diagnosticPanel td button').first().click();
+    await page.waitForSelector('#auth [name=password]');
+    await page.click('#abort');
+    await visit('diagnostics/health');
+    await page.click('#diagnosticPanel .primary');
+    await page.waitForSelector('#diagnosticPanel td');
+    assert.match(await page.innerText('#diagnosticPanel table'),/WAN/);
+    await snap('diagnostics-health');
+    for (const width of [1121,375]) {
+      await page.setViewportSize({width,height:800});
+      await checkWidth();
+      await snap('diagnostics-health-' + width);
+    }
+    await page.setViewportSize({width:1366,height:820});
+    const downloaded = page.waitForEvent('download');
+    await page.locator('#diagnosticPanel .actions button').last().click();
+    assert.equal((await downloaded).suggestedFilename(),'firewall404-diagnostics.txt');
     user.lang = 'id';
     await visit('firewall/rules');
     await page.waitForSelector('html[lang=id]');
@@ -1232,11 +1470,15 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     // Exercise every role-visible destination with a pending rollback, including
     // responsive menu transitions and pages without an editable configuration.
     const destinations = await page.locator('#primaryNav a').evaluateAll(links => links.map(a => a.hash.slice(2)));
-    assert.equal(destinations.length, 34);
+    assert.equal(destinations.length, 43);
     assert.equal(new Set(destinations).size, destinations.length);
     for (const path of destinations) {
       await visit(path);
       await page.waitForFunction(() => document.activeElement === document.getElementById('crumbs'));
+      if (path === 'system/update') {
+        await page.locator('#software button').first().click();
+        await page.waitForSelector('#softwareInstall:disabled');
+      }
       await page.evaluate(() => new Promise(requestAnimationFrame));
       await checkWidth();
       const bar = await page.locator('#pending').boundingBox();
@@ -1264,6 +1506,7 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     assert.equal(conntrackReads, flowCount);
     assert.equal(new URL(page.url()).hash, '#/dashboard');
     assert.equal(await page.locator('#links-services, #links-vpn, #primaryNav a[href="#/system/users"]').count(),0);
+    assert.equal(await page.locator('#links-diagnostics').count(),0);
     assert.deepEqual(await page.locator('#systemTabs a').evaluateAll(links => links.map(a => a.hash)),
       ['#/system/general','#/system/security','#/system/sessions','#/system/advanced']);
     await visit('system/advanced');
@@ -1280,7 +1523,7 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     await page.waitForSelector('#aliasEmpty');
     assert.equal(await page.isVisible('#aliasEditor'), false);
     assert.equal(await page.locator('#firewallTabs a[href="#/firewall/linux"]').count(), 0);
-    assert.equal(await page.locator('#firewallTabs a').count(),4);
+    assert.equal(await page.locator('#firewallTabs a').count(),3);
     assert.equal(await page.isVisible('#pending'), true);
     await snap('aliases-viewer-dark');
     await visit('status/health');
@@ -1296,6 +1539,7 @@ const appVersion = require('node:fs').readFileSync(path.join(__dirname, '../../i
     assert.equal(await page.locator('#primaryNav a[href="#/vpn/wireguard"]').count(),0);
     assert.equal(await page.locator('#serviceTabs a').count(),0);
     assert.equal(await page.locator('#interfaceTabs a').count(),5);
+    assert.equal(await page.locator('#interfaceTabs a[href="#/interfaces/wan"]').count(),0);
     assert.equal(await page.locator('#interfaceTabs a[href="#/interfaces/multi-wan"]').count(),0);
     await interfaceTab('overview');
     assert.equal(await page.isVisible('#override'),false);

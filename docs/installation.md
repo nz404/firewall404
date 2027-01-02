@@ -12,7 +12,19 @@ Run `sudo firewall404-activate` after a first package install. Follow the dashbo
 | 4 | DNS and DHCP | dnsmasq-base | dnsmasq |
 | 5 | Keepalived | keepalived | keepalived |
 | 6 | Connection tracking daemon | conntrackd | conntrack-tools |
-| 7 | Install all | All available choices | All available choices |
+| 7 | Install all gateway modules | Choices 1–6 | Choices 1–6 |
+| 8 | WAN connections (separate opt-in) | network-manager | NetworkManager |
+| 9 | IPv4 PPPoE (separate opt-in) | ppp | ppp |
+| 10 | [IPv4 L2TP](wan.md#l2tp) | xl2tpd, ppp | xl2tpd, ppp |
+| 11 | L2TP with IPsec | Choice 10 plus strongswan-charon and strongswan-swanctl | Choice 10 plus strongswan |
+| 12 | [Legacy PPTP](wan.md#legacy-pptp) (insecure) | pptp-linux, ppp | pptp, ppp if available |
+| 13 | [Serial/USB modem](wan.md#serial-and-usb-modems) | ppp | ppp |
+
+Choices 10, 11, 12 and 13 require explicit selection. Check configured package sources first. RPM hosts may need EPEL 9. The installer does not enable extra repositories for these modules. Keep stock services masked when using the isolated instances. Existing installations and configuration can cause a skip. Inspect the module summary before connecting.
+
+Choice 9 checks for pppd and its PPPoE plugin. A pre-existing installation or configuration can prevent automatic installation. Review [PPPoE requirements](wan.md#pppoe) before connecting. The template service is never enabled at boot. The daemon starts confirmed profiles after installing the firewall.
+
+Choice 8 uses the existing distribution package checks and preserves current installations. A newly installed NetworkManager stays masked. Starting a second network manager can interrupt SSH. Review interface ownership at the VM console first. See the [WAN guide](wan.md).
 
 The Firewall 404 daemon never invokes a package manager. Package hooks check the host, prepare storage and install the service account. The interactive root command runs the selected transactions. Newly installed distribution daemons stay masked across reboots. This avoids duplicate listeners and competing routing processes. Firewall 404 starts its own instances only after the relevant gateway policy is configured. The WireGuard tools do not create a tunnel. A running kernel with WireGuard support is required.
 

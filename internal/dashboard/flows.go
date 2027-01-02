@@ -8,6 +8,8 @@ import (
 const maxRows = 128
 
 type Flow struct {
+	Family      string  `json:"family,omitempty"`
+	Offload     string  `json:"offload,omitempty"`
 	Proto       string  `json:"proto"`
 	Source      string  `json:"source"`
 	Destination string  `json:"destination"`

@@ -138,6 +138,10 @@ function drawZones(draft) {
     devices.replaceChildren();
     for (const [dev, zone] of members) {
       if (saved?.wireguard?.some(s => s.name === dev)) { devices.append(el("small", dev + " · VPN (WireGuard)")); continue; }
+      if (/^fwppp[0-7]$/.test(dev) && (!zone || zone==='WAN')) {
+        menu(devices,dev+' · PPPoE / L2TP / PPTP',['','WAN'],zone,value=>members.set(dev,value));
+        continue;
+      }
       const missing = !inventory.Links.some(l => l.Name === dev);
       const title = dev + (missing ? tr(' (tidak tersedia)', ' (unavailable)') : '');
       menu(devices, title, ['', ...names], zone, value => members.set(dev, value));
@@ -147,6 +151,12 @@ function drawZones(draft) {
   }
 
   if (writable) {
+    custom.append(action(tr('Tambahkan WAN PPP','Add PPP WAN'),()=>{
+      const dev=Array.from({length:8},(_,i)=>'fwppp'+i).find(n=>!members.has(n));
+      if (!dev) throw Error(tr('Tidak ada slot PPP kosong','No free PPP slot'));
+      members.set(dev,'WAN');
+      render();
+    }));
     const name = document.createElement('input');
     name.placeholder = tr('Nama zona baru', 'New zone name');
     name.setAttribute('aria-label', name.placeholder);

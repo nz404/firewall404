@@ -11,6 +11,7 @@ import (
 )
 
 type networkTrial struct {
+	Uplink  *uplinkTrial `json:"uplink,omitempty"`
 	Plan    network.Plan
 	Allow   string
 	Install bool
@@ -34,6 +35,9 @@ func (e *Engine) planNetwork(q Request) (Reply, error) {
 	if !c.Replace && (e.zonesChanged(q.Config) || q.Config.Backend != e.current.Backend || !slices.Equal(q.Config.Rules, e.current.Rules)) {
 		return Reply{}, errors.New("unexpected simultaneous firewall change")
 	}
+	if c.Uplink != nil {
+		return e.planUplink(q, c)
+	}
 	if c.Allow != "" {
 		if !panel.Allows(c.Allow, c.Client) {
 			return Reply{}, errors.New("invalid allowlist or current client excluded")
@@ -54,6 +58,11 @@ func (e *Engine) planNetwork(q Request) (Reply, error) {
 		return Reply{}, err
 	}
 	for _, step := range plan.Apply {
+		for _, p := range e.current.Managed.Uplinks {
+			if p.Online && (step.Name == p.Profile.Device || p.Profile.Parent != "" && (step.Name == p.Profile.Parent || step.Parent == p.Profile.Parent)) {
+				return Reply{}, errors.New("disconnect the WAN profile first")
+			}
+		}
 		for _, z := range []*policy.ZoneConfig{e.current.Zones, q.Config.Zones} {
 			if h := z.Cluster(); h != nil && (step.Name == h.Link || step.Parent == h.Link || step.Name == h.Device || step.Parent == h.Device) {
 				return Reply{}, errors.New("disable HA before changing its interfaces")
@@ -154,6 +163,12 @@ func (e *Engine) changeNetwork(n *networkTrial, undo bool) error {
 	k, ok := e.kernel.(*Kernel)
 	if !ok {
 		return stale
+	}
+	if n.Uplink != nil {
+		if err := e.switchUplink(n.Uplink, undo); err != nil {
+			return err
+		}
+		return k.checkExclusions(e.current.Zones, true)
 	}
 	if undo {
 		err := network.Run(n.Plan.Undo, true)

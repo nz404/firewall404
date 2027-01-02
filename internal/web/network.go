@@ -235,7 +235,15 @@ func (s *Server) network(a actor, op string, q change) (any, error) {
 				return nil, bad("Aktifkan 2FA untuk semua admin sebelum memperluas akses panel ke jaringan publik.")
 			}
 		}
-		raw, _ := json.Marshal(netChange)
+		auditChange := *netChange
+		if auditChange.Uplink != nil {
+			public := *auditChange.Uplink
+			public.Secret = ""
+			public.PSK = ""
+			public.PIN = ""
+			auditChange.Uplink = &public
+		}
+		raw, _ := json.Marshal(auditChange)
 		detail = " " + string(raw)
 	} else if q.Network != nil {
 		return nil, bad("Invalid network request")

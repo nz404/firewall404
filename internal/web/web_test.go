@@ -44,7 +44,7 @@ func (f *fake) Call(q firewall.Request) (firewall.Reply, error) {
 			{Number: 1, Handle: 7, Comment: "read only", Expr: []map[string]json.RawMessage{{"accept": json.RawMessage("null")}}},
 			{Number: 2, Handle: 8, Edit: &firewall.Edit{Key: strings.Repeat("a", 64), Port: 14444, Action: "drop"}, Expr: []map[string]json.RawMessage{{"drop": json.RawMessage("null")}}},
 		}}}}, nil
-	case "access", "status", "counters":
+	case "access", "status", "counters", "dashboard":
 	default:
 		return f.st, errors.New("operation")
 	}
@@ -145,6 +145,8 @@ func TestSecurity(t *testing.T) {
 	v := browser{T: t, s: b.s}
 	v.login("viewer", "", 200)
 	v.call("backup", nil, 403)
+	v.call("uplinks", nil, 403)
+	v.call("ipstatus", nil, 403)
 	v.call("preview", object{}, 403)
 	v.call("policy", object{"password": pass}, 403)
 	vs := v.call("settings", nil, 200)

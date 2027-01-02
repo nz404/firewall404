@@ -7,7 +7,7 @@ Manage Linux firewall rules, NAT and network interfaces from a small Go web pane
   <img src="docs/images/dashboard.png" alt="Firewall 404 dashboard with resource usage, interface traffic, service status and active connections">
 </picture>
 
-*Firewall 404 2.1.1 beta with sample traffic and connection data.*
+*Firewall 404 2.1.1 dashboard with sample traffic and connection data.*
 
 <details>
 <summary>Firewall rules, sign-in and account settings</summary>
@@ -29,7 +29,7 @@ Manage Linux firewall rules, NAT and network interfaces from a small Go web pane
 
 </details>
 
-[2.1.1 beta notes](docs/release.md) · [Release downloads](https://github.com/nz404/firewall404/releases) · [Deployment](docs/deploy.md) · [Network and rules](docs/rules.md) · [VM checks](docs/vm.md)
+[2.2.0 release notes](docs/release.md) · [Release downloads](https://github.com/nz404/firewall404/releases) · [Deployment](docs/deploy.md) · [Network and rules](docs/rules.md) · [VM checks](docs/vm.md)
 
 Select the **Firewall 404** logo to return to the dashboard. The menu follows your account role. Open **Help → Documentation** for guides or **Help → About Firewall 404** for the installed version.
 
@@ -114,23 +114,23 @@ APT authenticates InRelease or Release.gpg and checks the package hashes in the 
 
 ## Install a package
 
-The examples below use v2.1.0 release packages. To test the 2.1.1 beta UI, build from the beta commit and verify the installed build marker as described in the [VM checks](docs/vm.md).
+The examples below apply after v2.2.0 is published. To test an unreleased build, build from the beta commit and verify the installed build marker as described in the [VM checks](docs/vm.md).
 
-Use a Linux host with systemd, nftables and IPv6 support. Keep console access and a second SSH session available. Check the architecture with `uname -m`. Download the matching package, `SHA256SUMS`, `SHA256SUMS.asc` and `firewall404.asc` from the [v2.1.0 release](https://github.com/nz404/firewall404/releases/tag/v2.1.0) once published.
+Use a Linux host with systemd, nftables and IPv6 support. Keep console access and a second SSH session available. Check the architecture with `uname -m`. Download the matching package, `SHA256SUMS`, `SHA256SUMS.asc` and `firewall404.asc` from [GitHub Releases](https://github.com/nz404/firewall404/releases) for v2.2.0.
 
 | System | CPU | Package |
 | --- | --- | --- |
-| Debian / Ubuntu | amd64 | `firewall404_2.1.0-1_amd64.deb` |
-| Debian / Ubuntu | arm64 | `firewall404_2.1.0-1_arm64.deb` |
-| Fedora / RHEL family | x86_64 | `firewall404-2.1.0-1.x86_64.rpm` |
-| Fedora / RHEL family | aarch64 | `firewall404-2.1.0-1.aarch64.rpm` |
+| Debian / Ubuntu | amd64 | `firewall404_2.2.0-1_amd64.deb` |
+| Debian / Ubuntu | arm64 | `firewall404_2.2.0-1_arm64.deb` |
+| Fedora / RHEL family | x86_64 | `firewall404-2.2.0-1.x86_64.rpm` |
+| Fedora / RHEL family | aarch64 | `firewall404-2.2.0-1.aarch64.rpm` |
 
 Use `install.sh` from a trusted checkout and set `expected` to the full 40-digit release signing fingerprint from an independent maintainer announcement. The key offered alongside the download cannot establish trust on its own. With GnuPG installed, run one block in the download directory. Replace `./install.sh` with the path to your trusted installer. Stop if verification fails.
 
 **Debian and Ubuntu**
 
 ```bash
-pkg="firewall404_2.1.0-1_$(dpkg --print-architecture).deb"
+pkg="firewall404_2.2.0-1_$(dpkg --print-architecture).deb"
 bash ./install.sh --fingerprint "$expected" --verify "./$pkg" &&
   sudo apt install "./$pkg"
 ```
@@ -138,7 +138,7 @@ bash ./install.sh --fingerprint "$expected" --verify "./$pkg" &&
 **Fedora and RHEL family**
 
 ```bash
-pkg="firewall404-2.1.0-1.$(uname -m).rpm"
+pkg="firewall404-2.2.0-1.$(uname -m).rpm"
 bash ./install.sh --fingerprint "$expected" --verify "./$pkg" &&
   sudo dnf install "./$pkg"
 ```
@@ -343,6 +343,20 @@ sudo unshare --net env FIREWALL404_CAKE_NS=yes FIREWALL404_CAKE_TIMEOUT=yes /tmp
 ```
 
 The test checks custom queue and IFB conflicts, TCP rates in both directions, cancellation, daemon restart, the real timeout, cleanup and management connectivity. CI omits the long timeout. For a separate cold boot test, keep the VM console available, confirm a baseline rate, apply a different rate and reboot without confirming. Verify the baseline in CAKE and with `tc -s qdisc show`. Turn shaping off and compare with the original queues and `ip link show`.
+
+## WAN connections
+
+For IPv4 PPPoE, select **9** in `sudo firewall404-activate --modules`. Use **Interfaces > Assignments & Zones > Add PPP WAN**, confirm the zone, then select the reserved interface under **Interfaces > IPv4**. Choose a dedicated Ethernet port or an existing Firewall 404 VLAN. Read the [PPPoE setup and recovery notes](docs/wan.md#pppoe) first.
+
+Open **Interfaces > IPv4** or **Interfaces > IPv6** for addresses, routes and the selected protocol's WAN settings. **Interfaces > Overview** contains link-wide settings and reconnect controls. Network changes require review and confirmation within 120 seconds. Read the [WAN requirements and isolated VM test](docs/wan.md) before changing a default route.
+
+For [L2TP](docs/wan.md#l2tp), select **10** for xl2tpd or **11** for xl2tpd and strongSwan. Assign the base interface to WAN, add a free PPP slot and select L2TP in **Interfaces > IPv4**. Plain L2TP does not encrypt traffic. Confirm the ISP's IPsec requirements before connecting.
+
+For [serial and USB modems](docs/wan.md#serial-and-usb-modems), select **13** in `sudo firewall404-activate --modules`. Reserve a PPP WAN slot and choose **Serial/USB modem** under **Interfaces > IPv4**. Use a dedicated AT data port. A SIM PIN must be entered again after the SIM locks.
+
+For [legacy PPTP](docs/wan.md#legacy-pptp), select **12** explicitly. PPTP is insecure even with MPPE. Use it only when required by the ISP and protect sensitive traffic separately.
+
+The dashboard compares IPv4 and IPv6 counters for the selected interface. Administrators can open **Status > IPv4** and **Status > IPv6** for routing, neighbors, lease facts, connection samples and traffic charts. An unavailable measurement appears as `n/a`. The daemon maintains a separate accounting table, `inet fw404_ip_stats`. Its rules only count packets. Offloaded and bypass traffic can be absent from these figures.
 
 ## Multi-WAN failover
 
@@ -561,7 +575,104 @@ unset pw
 sudo systemctl start firewall404
 ```
 
-## Upgrade from 2.0.1 or 2.0.2
+## Diagnostics
+
+Administrators can use **Diagnostics** without opening a shell. No tool
+runs on page load. Each request is audited by tool and, when applicable,
+service. The panel does not copy probe output, log filters or passwords
+into the audit record.
+
+- **Health Check** checks the first usable default gateway, resolves
+  `example.org`, tests TCP 443 to Cloudflare (1.1.1.1, with IPv6 fallback),
+  checks root disk and memory usage, time synchronization and managed
+  services. The resource warning threshold is 90%. A gateway may ignore
+  ICMP even when forwarding works. A failed external probe alone does not
+  establish an outage.
+- **Download report** runs fresh health checks. Its text contains only
+  version, UTC time and predefined check results. It omits IP addresses,
+  hostnames, identifiers, credentials, configuration and raw logs.
+- **Network Tests** accepts one host and one address family per run.
+  Ping and traceroute support a source interface. DNS can query a selected
+  server IP on port 53. TCP tests a single port without sending application
+  data. Loopback and link-local probe destinations are excluded. Use only
+  on networks you administer.
+- **Network Tables** shows TCP and UDP listeners, up to 128 sampled
+  conntrack entries, ARP/NDP neighbors and IPv4/IPv6 routes.
+- **Service Control** covers the panel, daemon and their managed DNS/DHCP,
+  FRR, Suricata and HA processes. Restart requires the current password.
+  Keep a recovery console available. Restarting the daemon also restarts
+  the panel and its managed modules. A service restart can interrupt traffic
+  or trigger HA failover. Check status again after reconnecting.
+- **Service Logs** filters up to 100 recent journal lines from this boot
+  for either core unit. Treat live output as sensitive.
+- **Active Ruleset** reads nftables rules, handles and available packet
+  and byte counters without listing set elements.
+- **Why is this blocked?** estimates managed filter and zone matches for
+  a new connection. Enter the post-DNAT destination and select the egress
+  interface for forwarding. The estimate does not simulate routing,
+  NAT, protection feeds, established connections, IPS, rate limits,
+  management exceptions or rules installed by other applications.
+  Confirm hypotheses using **Status → Live Log** and the active counters.
+
+Allow two seconds between requests. Up to two diagnostic operations may
+run concurrently and restart requests have a one-minute cooldown. Command
+output is limited to 64 KiB. Missing tools show **Unsupported**. On Debian
+and Ubuntu the optional probe packages are `iputils-ping` and `traceroute`.
+On Rocky and AlmaLinux use `iputils` and `traceroute`.
+
+## Choose a software version
+
+Install a package containing `firewall404-update` first. The published 2.1.1
+and earlier packages do not include this command. Follow the native package
+upgrade steps below for those installations.
+
+From the server console, list versions or start the numbered installer.
+
+```bash
+firewall404-update --check
+sudo firewall404-update
+```
+
+Alternatively, open **System → Update** as an administrator and select
+**Check versions**. To authorize a single installation, run the following
+command on the server, keep it open and check versions again.
+
+```bash
+sudo firewall404-update --panel
+```
+
+Enter the trusted 40-character signing fingerprint obtained independently
+and a public age recipient (`age1...`). Keep the recovery key offline.
+The console grants the panel five minutes to request any one listed version.
+Select a target, review its release notes, choose Upgrade or Downgrade and
+enter your current password. An accepted request only starts preparation.
+Follow the terminal for errors, backup location and final service status.
+
+The stable APT and DNF repositories carry the latest release. The picker
+checks the most recent 100 GitHub releases for the host architecture and
+package format. It excludes drafts, prereleases and missing signature assets.
+Version 2.2.0 offers newer stable 2.x releases. Downgrades stay within the same reviewed patch series. A 2.2.x installation cannot select 2.1.x. The list may be empty until a later release is published. Never
+downgrade to an unsigned package. Older releases can remove security fixes,
+settings or the updater itself. Use the native repository to return to the
+latest release if the updater is absent.
+
+Before starting, finish pending changes, resume paused rules and take an
+encrypted VPS snapshot. Allow a maintenance window for both services and
+managed network modules. On an HA pair, update only one node at a time.
+The updater needs GnuPG, tar, a working native package manager and Internet
+access. It verifies the signed manifest and package checksum before stopping
+services. It writes an offline encrypted backup under
+`/root/firewall404-*/system.tar.age` before invoking APT or DNF.
+Copy backups off the gateway and manage their retention.
+
+Verify **Help → About Firewall 404**, both services, SSH and a fresh panel
+login before closing the console. The 120-second network trial does not
+roll back software changes. On failure check the package version and
+`journalctl -u firewall404d -u firewall404`. Use the provider snapshot
+or [restore matching software and data](docs/deploy.md#upgrade-and-recovery)
+if recovery is needed.
+
+## Upgrade from 2.0.x or 2.1.x
 
 1. Finish pending changes. Take a [consistent offline backup](docs/deploy.md#upgrade-and-recovery) including the database, daemon state and configuration.
 2. Install the new package using the matching block above. Keep the existing package configuration when prompted.

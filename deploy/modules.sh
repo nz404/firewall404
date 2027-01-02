@@ -3,13 +3,37 @@
 # shellcheck disable=SC2154
 # shellcheck disable=SC2034
 module_failure=0
-module_ids=(routing inspection vpn services keepalived conntrackd)
+module_ids=(routing inspection vpn services keepalived conntrackd uplink pppoe l2tp ike pptp modem)
 declare -A label=([routing]='FRR 10' [inspection]='Suricata 8' [vpn]='WireGuard' [services]='DNS/DHCP' [keepalived]='Keepalived' [conntrackd]='conntrackd')
 declare -A pkg=([routing]=frr [inspection]=suricata [vpn]=wireguard-tools [services]=dnsmasq-base [keepalived]=keepalived [conntrackd]=conntrackd)
 declare -A binary=([routing]=/usr/lib/frr/zebra [inspection]=/usr/bin/suricata [vpn]=/usr/bin/wg [services]=/usr/sbin/dnsmasq [keepalived]=/usr/sbin/keepalived [conntrackd]=/usr/sbin/conntrackd)
 declare -A stock=([routing]=frr [inspection]=suricata [keepalived]=keepalived [conntrackd]=conntrackd)
+label[modem]='Serial/USB modem (pppd)'
+binary[modem]=/usr/sbin/pppd
+pkg[modem]=ppp
+label[pptp]='PPTP (insecure, legacy ISP only)'
+binary[pptp]=/usr/sbin/pptp
+pkg[pptp]=pptp-linux
+label[l2tp]='L2TP (xl2tpd)'
+binary[l2tp]=/usr/sbin/xl2tpd
+pkg[l2tp]=xl2tpd
+stock[l2tp]=xl2tpd
+label[ike]='L2TP IPsec (strongSwan)'
+binary[ike]=/usr/sbin/swanctl
+pkg[ike]=strongswan-swanctl
+stock[ike]=strongswan
+label[pppoe]='PPPoE (pppd)'
+pkg[pppoe]=ppp
+binary[pppoe]=/usr/sbin/pppd
+label[uplink]='WAN (NetworkManager)'
+pkg[uplink]=network-manager
+binary[uplink]=/usr/bin/nmcli
+stock[uplink]=NetworkManager
 declare -A module_status=() selected=()
 if [[ $format == rpm ]]; then
+    pkg[pptp]=pptp
+    pkg[ike]=strongswan
+    pkg[uplink]=NetworkManager
     pkg[services]=dnsmasq
     pkg[conntrackd]=conntrack-tools
     stock[services]=dnsmasq
@@ -19,6 +43,13 @@ module_ready() {
     local id=$1 v
     [[ -x ${binary[$id]} ]] || return 1
     case $id in
+        pptp|l2tp)
+            [[ -x /usr/sbin/pppd ]] ;;
+        ike)
+            [[ -x /usr/lib/ipsec/charon || -x /usr/libexec/strongswan/charon || -x /usr/lib/strongswan/charon ]] ;;
+        pppoe)
+            compgen -G '/usr/lib*/pppd/*/pppoe.so' >/dev/null || compgen -G '/usr/lib*/pppd/*/rp-pppoe.so' >/dev/null || return 1
+            ;;
         routing)
             [[ -x /usr/lib/frr/bgpd && -x /usr/lib/frr/ospfd ]] || return 1
             v=$(timeout 5 /usr/lib/frr/zebra --version) || return 1
@@ -49,9 +80,16 @@ module_menu() {
     printf '\nOptional software (installation does not enable gateway features)\n'
     for n in "${!module_ids[@]}"; do
         id=${module_ids[$n]}
+        [[ $id == uplink || $id == pppoe || $id == l2tp || $id == ike || $id == pptp || $id == modem ]] && continue
         printf '  %s) %-15s %s\n' "$((n+1))" "${label[$id]}" "${module_status[$id]}"
     done
-    echo '  7) Install all'
+    echo '  7) Install all gateway modules (1-6)'
+    printf '  8) %s %s (separate opt-in, review network ownership first)\n' "${label[uplink]}" "${module_status[uplink]}"
+    printf '  9) %s %s (separate opt-in)\n' "${label[pppoe]}" "${module_status[pppoe]}"
+    printf ' 10) %s %s\n' "${label[l2tp]}" "${module_status[l2tp]}"
+    printf ' 11) %s %s (includes L2TP)\n' "${label[ike]}" "${module_status[ike]}"
+    printf ' 12) %s %s\n' "${label[pptp]}" "${module_status[pptp]}"
+    printf ' 13) %s %s\n' "${label[modem]}" "${module_status[modem]}"
     echo '  0) Skip installation (default)'
     if [[ $distro == ubuntu ]]; then echo 'New FRR installs can extend unused AppArmor local includes for private runtime paths.'; fi
     echo 'New stock daemon units stay masked. Existing services and configuration are kept.'
@@ -63,11 +101,16 @@ module_menu() {
         esac
         selected=()
         for n in "${choices[@]}"; do
+            if [[ $n == 10 || $n == 11 ]]; then selected[l2tp]=1; if [[ $n == 11 ]]; then selected[ike]=1; fi; continue; fi
+            if [[ $n == 13 ]]; then selected[modem]=1; continue; fi
+            if [[ $n == 12 ]]; then selected[pptp]=1; continue; fi
+            if [[ $n == 9 ]]; then selected[pppoe]=1; continue; fi
+            if [[ $n == 8 ]]; then selected[uplink]=1; continue; fi
             [[ $n =~ ^[1-6]$ ]] || break
             selected[${module_ids[$((n-1))]}]=1
         done
-        if [[ $n =~ ^[1-6]$ ]]; then return 0; fi
-        echo 'Use 1 to 6, 7 for all, or 0 to skip.'
+        if [[ $n =~ ^([1-6]|8|9|10|11|12|13)$ ]]; then return 0; fi
+        echo 'Use 1 to 6, 7 for all gateway modules, 8 for WAN, 9 for PPPoE, 10 for L2TP, 11 for L2TP/IPsec, 12 for legacy PPTP, 13 for serial PPP, or 0 to skip.'
     done
 }
 
@@ -228,12 +271,24 @@ upstream_frr() (
 )
 
 has_existing_state() {
-    local id=$1 name=${pkg[$1]} service=${stock[$1]-} location
+    local id=$1 name=${pkg[$1]} service=${stock[$1]-} location file
     package_exists "$name" && return 0
     case $id in
         routing) location=/etc/frr ;;
         inspection) location=/etc/suricata ;;
         vpn) location=/etc/wireguard ;;
+        pptp) location=/etc/ppp/options.pptp ;;
+        l2tp) location=/etc/xl2tpd ;;
+        ike)
+            location=/etc/strongswan
+            for file in /etc/ipsec.conf /etc/ipsec.secrets /etc/strongswan.conf /etc/swanctl /etc/strongswan.d /usr/lib/ipsec/charon /usr/libexec/strongswan/charon; do
+                [[ -e $file || -L $file ]] && return 0
+            done
+            systemctl is-active --quiet strongswan-starter.service && return 0
+            [[ -e /etc/systemd/system/strongswan-starter.service || -L /etc/systemd/system/strongswan-starter.service ]] && return 0
+            ;;
+        modem|pppoe) location=/etc/ppp ;;
+        uplink) location=/etc/NetworkManager ;;
         services) location=/etc/dnsmasq.conf ;;
         keepalived) location=/etc/keepalived ;;
         conntrackd) location=/etc/conntrackd ;;
@@ -283,13 +338,24 @@ frr_apparmor() {
 # Only mask a previously absent distribution unit. Leave this guard across
 # reboots so presets and package upgrades cannot start a second daemon.
 guarded_install() {
-    local id=$1 target=$2 service=${stock[$1]-} rc=0
+    local id=$1 target=$2 service=${stock[$1]-} rc=0 extra
+    local -a packages=("$target")
     has_existing_state "$id" && return 3
+    if [[ $id == ike && $format == deb ]]; then
+        extra=$(candidate strongswan-charon '') || return $?
+        packages+=("$extra")
+        systemctl mask strongswan-starter.service || return 4
+        [[ $(readlink /etc/systemd/system/strongswan-starter.service) == /dev/null ]] || return 4
+    elif [[ ( $id == l2tp || $id == pptp ) && ! -x /usr/sbin/pppd ]]; then
+        extra=$(candidate ppp '') || return $?
+        packages+=("$extra")
+    fi
     if [[ -n $service ]]; then
         systemctl mask "$service.service" || return 4
         [[ $(readlink "/etc/systemd/system/$service.service") == /dev/null ]] || return 4
     fi
-    install_packages "$target" || rc=2
+    install_packages "${packages[@]}" || rc=2
+    if [[ $id == ike && $format == deb ]] && systemctl is-active --quiet strongswan-starter.service; then return 4; fi
     if [[ -n $service ]]; then
         if systemctl is-active --quiet "$service.service" || [[ $(readlink "/etc/systemd/system/$service.service") != /dev/null ]]; then
             echo "Unexpected state for $service.service. Inspect the service before continuing." >&2
@@ -360,6 +426,9 @@ run_modules() {
             7) module_status[$id]='installed, check AppArmor site policy before use' ;;
             *) module_status[$id]='installation failed (binary, version or kernel check)' ;;
         esac
+        if [[ $id == uplink && $rc == 0 ]]; then
+            echo 'NetworkManager stays masked. Review device ownership from the console before enabling it. See docs/installation.md.'
+        fi
         if (( rc == 2 || rc == 6 || rc == 7 )); then module_failure=1; fi
         printf '%s: %s\n' "${label[$id]}" "${module_status[$id]}"
     done

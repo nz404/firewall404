@@ -159,6 +159,7 @@ func (p procFS) restore(s *forwarding) error {
 }
 
 type preferences struct {
+	Uplinks    []uplink        `json:"uplinks,omitempty"`
 	Network    []network.Entry `json:"network,omitempty"`
 	Allow      string          `json:"allow,omitempty"`
 	Generation string          `json:"generation,omitempty"`

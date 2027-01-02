@@ -129,7 +129,7 @@ func wanRoute(l policy.Uplink, table int) (nl.Route, error) {
 	}
 	valid := false
 	for _, a := range addrs {
-		if a.IP.Equal(net.IP(src.AsSlice())) && (a.Contains(gw.AsSlice()) || gw.IsLinkLocalUnicast()) && a.Flags&(unix.IFA_F_TENTATIVE|unix.IFA_F_DADFAILED) == 0 {
+		if a.IP.Equal(net.IP(src.AsSlice())) && (a.Contains(gw.AsSlice()) || gw.IsLinkLocalUnicast() || link.Attrs().Flags&net.FlagPointToPoint != 0 && a.Peer != nil && a.Peer.IP.Equal(gw.AsSlice())) && a.Flags&(unix.IFA_F_TENTATIVE|unix.IFA_F_DADFAILED) == 0 {
 			valid = true
 		}
 	}

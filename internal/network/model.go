@@ -27,12 +27,13 @@ type Step struct {
 	Remove  bool   `json:"remove,omitempty"`
 }
 type Change struct {
-	Steps    []Step `json:"steps,omitempty"`
-	Replace  bool   `json:"replace,omitempty"`
-	Override bool   `json:"override,omitempty"`
-	Allow    string `json:"allow,omitempty"`
-	Client   string `json:"client,omitempty"`
-	Proof    string `json:"proof,omitempty"`
+	Uplink   *UplinkChange `json:"uplink,omitempty"`
+	Steps    []Step        `json:"steps,omitempty"`
+	Replace  bool          `json:"replace,omitempty"`
+	Override bool          `json:"override,omitempty"`
+	Allow    string        `json:"allow,omitempty"`
+	Client   string        `json:"client,omitempty"`
+	Proof    string        `json:"proof,omitempty"`
 }
 type Link struct {
 	Name, Type, MAC, Status, Owner, Parent string

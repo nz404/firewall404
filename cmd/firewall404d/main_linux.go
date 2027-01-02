@@ -165,6 +165,7 @@ func run() error {
 	}
 	log.Printf("Firewall 404 siap, port dilindungi %v", ports)
 	done := make(chan error, 1)
+	go engine.MonitorIP(ctx)
 	go func() { done <- srv.Serve(engine) }()
 	if err = notify("READY=1"); err != nil {
 		srv.Close()
@@ -193,6 +194,24 @@ func run() error {
 	}
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--modem" {
+		if os.Geteuid() != 0 {
+			os.Exit(1)
+		}
+		os.Exit(firewall.RunModem())
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--pptp" {
+		if os.Geteuid() != 0 || firewall.RunPPTP() != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--l2tp" {
+		if os.Geteuid() != 0 || firewall.RunL2TP() != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}

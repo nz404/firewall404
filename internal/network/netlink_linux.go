@@ -66,6 +66,25 @@ func owner(l nl.Link, managers []string) string {
 	return "external"
 }
 
+func Neighbors() ([]Neighbor, bool) {
+	rows, err := nl.NeighList(0, nl.FAMILY_ALL)
+	if err != nil {
+		return nil, false
+	}
+	names := map[int]string{unix.NUD_INCOMPLETE: "INCOMPLETE", unix.NUD_REACHABLE: "REACHABLE", unix.NUD_STALE: "STALE", unix.NUD_DELAY: "DELAY", unix.NUD_PROBE: "PROBE", unix.NUD_FAILED: "FAILED", unix.NUD_PERMANENT: "PERMANENT", unix.NUD_NOARP: "NOARP"}
+	out := []Neighbor{}
+	for _, n := range rows {
+		if n.IP == nil || n.Family != unix.AF_INET && n.Family != unix.AF_INET6 {
+			continue
+		}
+		if len(out) >= 256 {
+			return out, true
+		}
+		out = append(out, Neighbor{n.LinkIndex, n.IP.String(), n.HardwareAddr.String(), names[n.State]})
+	}
+	return out, false
+}
+
 func Read() (View, error) {
 	v := View{Managers: managers(), Links: []Link{}, Addresses: []Item{}, Routes: []Item{}}
 	links, err := nl.LinkList()

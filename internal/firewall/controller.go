@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"firewall404/internal/dashboard"
+	"firewall404/internal/diagnostic"
 	"firewall404/internal/network"
 	"firewall404/internal/packetlog"
 	"firewall404/internal/policy"
@@ -18,52 +19,56 @@ import (
 const Timeout = 120 * time.Second
 
 type Request struct {
-	WG        *WGRequest       `json:"wg,omitempty"`
-	Feed      *FeedUpdate      `json:"feed,omitempty"`
-	ZoneProof string           `json:"zoneProof,omitempty"`
-	Network   *network.Change  `json:"network,omitempty"`
-	Action    *Action          `json:"action,omitempty"`
-	Op        string           `json:"op"`
-	Base      string           `json:"base,omitempty"`
-	Next      string           `json:"next,omitempty"`
-	Config    *policy.Snapshot `json:"config,omitempty"`
+	Diagnostic *diagnostic.Query `json:"diagnostic,omitempty"`
+	WG         *WGRequest        `json:"wg,omitempty"`
+	Feed       *FeedUpdate       `json:"feed,omitempty"`
+	ZoneProof  string            `json:"zoneProof,omitempty"`
+	Network    *network.Change   `json:"network,omitempty"`
+	Action     *Action           `json:"action,omitempty"`
+	Op         string            `json:"op"`
+	Base       string            `json:"base,omitempty"`
+	Next       string            `json:"next,omitempty"`
+	Config     *policy.Snapshot  `json:"config,omitempty"`
 }
 type Reply struct {
-	ListFailure int64             `json:"listFailure,omitempty"`
-	WANDevices  []string          `json:"wanDevices,omitempty"`
-	RolledBack  string            `json:"rolledBack,omitempty"`
-	Paused      bool              `json:"paused,omitempty"`
-	HA          *HAStatus         `json:"ha,omitempty"`
-	Routing     *RoutingStatus    `json:"routing,omitempty"`
-	Inspection  *InspectionStatus `json:"inspection,omitempty"`
-	Shaping     *ShapingReport    `json:"shaping,omitempty"`
-	WAN         *WANReport        `json:"multiwan,omitempty"`
-	WGStats     map[string]WGStat `json:"wgStats,omitempty"`
-	WGPublic    string            `json:"wgPublic,omitempty"`
-	WGClient    string            `json:"wgClient,omitempty"`
-	WGBackup    []byte            `json:"wgBackup,omitempty"`
-	Protection  *ProtectionReport `json:"protection,omitempty"`
-	Services    *ServiceStatus    `json:"services,omitempty"`
-	LiveLog     bool              `json:"liveLog,omitempty"`
-	Connections *dashboard.Table  `json:"connections,omitempty"`
-	Packets     *packetlog.Report `json:"packets,omitempty"`
-	ZoneProof   string            `json:"zoneProof,omitempty"`
-	Allow       string            `json:"allow,omitempty"`
-	Public      bool              `json:"public,omitempty"`
-	Proof       string            `json:"proof,omitempty"`
-	View        *network.View     `json:"view,omitempty"`
-	Revision    string            `json:"revision,omitempty"`
-	Pending     string            `json:"pending,omitempty"`
-	Deadline    int64             `json:"deadline,omitempty"`
-	Now         int64             `json:"now,omitempty"`
-	Backend     string            `json:"backend,omitempty"`
-	Protected   []int             `json:"protectedPorts,omitempty"`
-	Preview     string            `json:"preview,omitempty"`
-	Counters    map[int64]Counter `json:"counters,omitempty"`
-	Managed     preferences       `json:"managed"`
-	Chains      []LiveChain       `json:"chains,omitempty"`
-	Effective   string            `json:"effective,omitempty"`
-	Error       string            `json:"error,omitempty"`
+	IP          *IPSample          `json:"ip,omitempty"`
+	Uplinks     *uplinkReport      `json:"uplinks,omitempty"`
+	Diagnostic  *diagnostic.Result `json:"diagnostic,omitempty"`
+	ListFailure int64              `json:"listFailure,omitempty"`
+	WANDevices  []string           `json:"wanDevices,omitempty"`
+	RolledBack  string             `json:"rolledBack,omitempty"`
+	Paused      bool               `json:"paused,omitempty"`
+	HA          *HAStatus          `json:"ha,omitempty"`
+	Routing     *RoutingStatus     `json:"routing,omitempty"`
+	Inspection  *InspectionStatus  `json:"inspection,omitempty"`
+	Shaping     *ShapingReport     `json:"shaping,omitempty"`
+	WAN         *WANReport         `json:"multiwan,omitempty"`
+	WGStats     map[string]WGStat  `json:"wgStats,omitempty"`
+	WGPublic    string             `json:"wgPublic,omitempty"`
+	WGClient    string             `json:"wgClient,omitempty"`
+	WGBackup    []byte             `json:"wgBackup,omitempty"`
+	Protection  *ProtectionReport  `json:"protection,omitempty"`
+	Services    *ServiceStatus     `json:"services,omitempty"`
+	LiveLog     bool               `json:"liveLog,omitempty"`
+	Connections *dashboard.Table   `json:"connections,omitempty"`
+	Packets     *packetlog.Report  `json:"packets,omitempty"`
+	ZoneProof   string             `json:"zoneProof,omitempty"`
+	Allow       string             `json:"allow,omitempty"`
+	Public      bool               `json:"public,omitempty"`
+	Proof       string             `json:"proof,omitempty"`
+	View        *network.View      `json:"view,omitempty"`
+	Revision    string             `json:"revision,omitempty"`
+	Pending     string             `json:"pending,omitempty"`
+	Deadline    int64              `json:"deadline,omitempty"`
+	Now         int64              `json:"now,omitempty"`
+	Backend     string             `json:"backend,omitempty"`
+	Protected   []int              `json:"protectedPorts,omitempty"`
+	Preview     string             `json:"preview,omitempty"`
+	Counters    map[int64]Counter  `json:"counters,omitempty"`
+	Managed     preferences        `json:"managed"`
+	Chains      []LiveChain        `json:"chains,omitempty"`
+	Effective   string             `json:"effective,omitempty"`
+	Error       string             `json:"error,omitempty"`
 }
 type record struct {
 	Managed preferences `json:"managed"`
@@ -81,6 +86,9 @@ type driver interface {
 	Counters() (map[int64]Counter, error)
 }
 type Engine struct {
+	meter        ipMeter
+	uplinks      uplinkManager
+	diagnostics  diagnostic.Gate
 	lastRollback string
 	pauseID      string
 	pauseUntil   time.Time
@@ -108,6 +116,7 @@ type Engine struct {
 
 func New(path string, k *Kernel) (*Engine, error) {
 	e := &Engine{proc: "/proc", store: disk(path), kernel: k, ports: slices.Clone(k.Ports), now: time.Now}
+	e.uplinks.ppp.dir = filepath.Join(filepath.Dir(path), "pppoe")
 	e.ids.dir = filepath.Join(filepath.Dir(path), "inspection")
 	e.keyPath = filepath.Join(filepath.Dir(path), "wireguard.keys")
 	e.services.leaseFile = filepath.Join(filepath.Dir(path), "dnsmasq.leases")
@@ -198,6 +207,7 @@ func (e *Engine) start() error {
 	if err = network.Replay(r.Managed.Network); err != nil {
 		return err
 	}
+	e.replayUplinks()
 	if err = e.proc.reapply(r.Managed); err != nil {
 		return err
 	}
@@ -241,6 +251,7 @@ func (e *Engine) start() error {
 			return errors.Join(err, e.services.stop())
 		}
 	}
+	e.uplinks.ppp.prune(e.current.Managed.Uplinks)
 	return nil
 }
 
@@ -280,6 +291,7 @@ func (e *Engine) rollback() error {
 		e.lastRollback = e.current.Pending.Revision
 	}
 	e.current = stable
+	e.uplinks.ppp.prune(stable.Managed.Uplinks)
 	e.pair.commit(stable.Snapshot)
 	if k, ok := e.kernel.(*Kernel); ok && k.guard != nil {
 		k.guard.prune(stable.Zones.Guard())
@@ -351,6 +363,8 @@ func (e *Engine) Tick() error {
 	if err := e.tickInspection(); err != nil {
 		return err
 	}
+	e.retryUplink()
+	e.syncPPP()
 	e.wan.tick(e.now(), e.wan.config.Equal(e.current.Zones.WAN()))
 	if k, ok := e.kernel.(*Kernel); ok && e.current.Pending == nil {
 		return k.checkExclusions(e.current.Zones, false)
@@ -389,6 +403,9 @@ func (e *Engine) status() Reply {
 	return r
 }
 func (e *Engine) Handle(q Request) (Reply, error) {
+	if q.Op == "diagnostic" || q.Diagnostic != nil {
+		return e.diagnose(q)
+	}
 	// Conntrack uses its own lock and never reads transaction state. A slow
 	// kernel dump must not block the rollback timer.
 	if q.Op == "conntrack" {
@@ -435,6 +452,18 @@ func (e *Engine) Handle(q Request) (Reply, error) {
 		return e.protectionRequest(q)
 	}
 	if e.zonesChanged(q.Config) {
+		for _, p := range e.current.Managed.Uplinks {
+			if p.Online && p.Profile.PPP() && q.Config.Zones != nil {
+				for _, group := range q.Config.Zones.Groups {
+					if group.Name != "WAN" && slices.Contains(group.Interfaces, p.Profile.Parent) {
+						return Reply{}, occupied
+					}
+				}
+			}
+			if p.Online && !isWAN(q.Config.Zones, p.Profile.Device) {
+				return Reply{}, errors.New("disconnect the WAN profile before changing its zone")
+			}
+		}
 		return e.reviewZones(q)
 	}
 	if q.ZoneProof != "" {
@@ -444,6 +473,18 @@ func (e *Engine) Handle(q Request) (Reply, error) {
 }
 
 func (e *Engine) dispatch(q Request) (Reply, error) {
+	if q.Op == "dashboard" {
+		if q != (Request{Op: q.Op}) {
+			return Reply{}, stale
+		}
+		return Reply{IP: e.meter.read(), LiveLog: e.status().LiveLog}, nil
+	}
+	if q.Op == "uplinks" || q.Op == "ipstatus" {
+		if q != (Request{Op: q.Op}) {
+			return Reply{}, stale
+		}
+		return Reply{Uplinks: e.uplinkStatus(q.Op == "ipstatus")}, nil
+	}
 	if q.Op == "services" {
 		if q != (Request{Op: "services"}) {
 			return Reply{}, stale
@@ -613,7 +654,11 @@ func (e *Engine) dispatch(q Request) (Reply, error) {
 					return Reply{}, errors.Join(err, e.rollback())
 				}
 				if n := t.Network; n != nil {
-					stable.Managed.Network = n.Plan.Saved
+					if n.Uplink != nil {
+						stable.Managed.Uplinks = n.Uplink.saved(stable.Managed.Uplinks)
+					} else {
+						stable.Managed.Network = n.Plan.Saved
+					}
 					if n.Allow != "" {
 						stable.Managed.Allow = n.Allow
 					}
@@ -636,6 +681,7 @@ func (e *Engine) dispatch(q Request) (Reply, error) {
 				e.wan.save(true)
 			}
 			e.current = stable
+			e.uplinks.ppp.prune(stable.Managed.Uplinks)
 			e.pair.commit(stable.Snapshot)
 			if k, ok := e.kernel.(*Kernel); ok && k.guard != nil {
 				k.guard.prune(stable.Zones.Guard())

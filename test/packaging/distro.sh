@@ -16,6 +16,8 @@ test -x /usr/sbin/nft
 test -x /usr/sbin/iptables-nft-save
 test -x /usr/sbin/ip6tables-nft-save
 test -x /usr/sbin/firewall404-uninstall
+test -x /usr/lib/firewall404/verify-release
+/usr/sbin/firewall404-update --help
 test "$(< /usr/lib/firewall404/BUILD-COMMIT)" = "$2"
 test ! -e /var/lib/firewall404/firewall404.db
 test ! -e /var/lib/firewall404d/rules.json
