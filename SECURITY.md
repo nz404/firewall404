@@ -6,10 +6,11 @@ Security fixes target the latest stable release. Older versions do not receive s
 
 | Release | Security support |
 | --- | --- |
-| [2.0.2](https://github.com/nz404/firewall404/releases/tag/v2.0.2) | Supported |
-| [2.0.1](https://github.com/nz404/firewall404/releases/tag/v2.0.1) | Upgrade to 2.0.2 |
+| [Latest stable release](https://github.com/nz404/firewall404/releases/latest) | Supported |
+| Earlier releases | Upgrade to the latest stable release |
+| Unreleased builds and beta branches | Testing only |
 
-Check the [upgrade and recovery guide](https://github.com/nz404/firewall404/blob/v2.0.2/docs/deploy.md#upgrade-and-recovery) before upgrading. Reports about development builds are welcome. Include the exact commit and indicate whether a stable release is affected, if known.
+Check the [upgrade and recovery guide](https://github.com/nz404/firewall404/blob/main/docs/deploy.md#upgrade-and-recovery) before upgrading. Reports about development builds are welcome. Include the exact commit and indicate whether a stable release is affected, if known.
 
 ## Report a vulnerability privately
 

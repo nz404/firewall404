@@ -2,7 +2,46 @@
 
 All notable changes to Firewall 404 are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Historical version numbers are preserved. Release dates use UTC.
 
-## [2.1.1] - 2027-1-1
+## [Unreleased]
+
+Target version: 2.2.0
+
+### Added
+
+- Add optional serial and USB modem PPP with an APN, restricted dial
+  numbers, single-use SIM PIN, reconnect and rollback confirmation.
+- Add optional IPv4 PPTP for legacy ISPs with explicit risk acknowledgement,
+  a pinned server route, scoped GRE tracking and 120-second rollback.
+- Add optional IPv4 L2TP over an active WAN with a dedicated server route,
+  optional strongSwan IKEv1 PSK transport and rollback confirmation.
+- Add optional IPv4 PPPoE over Ethernet or a managed VLAN, stable WAN
+  names, isolated pppd settings and confirmation with timed rollback.
+- Split IPv4 and IPv6 configuration and status. Use per-family live edits
+  for managed WAN connections, with DHCP, optional DHCPv6 and a prefix
+  hint, static addresses and rollback. Offer NetworkManager separately
+  in the activation menu.
+- Show per-interface IPv4 and IPv6 traffic from named nftables counters,
+  with offload warnings, address uptime and ARP or NDP neighbors.
+- Add admin diagnostics for IPv4 and IPv6 probes, network tables, service
+  control, bounded logs, live rules, rule matching and health checks.
+  Download a summary without raw logs, network addresses or secrets.
+- Select a signed release for upgrade or a compatible patch downgrade with
+  `firewall404-update` or the administrator-only System → Update page.
+  Installation requires console authorization and creates an encrypted
+  offline backup before replacing the native package.
+
+### Changed
+
+- Combine firewall rules and NAT in **Firewall > Rules & NAT**. Existing
+  links to the NAT page open the combined view.
+
+### Security
+
+- Block installation during pending rule changes or paused protection.
+  Require a fresh administrator password and a one-use, five-minute console
+  authorization for installation from the panel.
+
+## [2.1.1] - 2027-01-01
 
 ### Added
 
@@ -108,6 +147,7 @@ The Go services replace the legacy Node.js deployment. Finish pending changes, t
 
 [Release and packages](https://github.com/nz404/firewall404/releases/tag/v2.0.1) · [Pull request #1](https://github.com/nz404/firewall404/pull/1)
 
+[Unreleased]: https://github.com/nz404/firewall404/compare/v2.1.1...beta
 [2.1.1]: https://github.com/nz404/firewall404/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/nz404/firewall404/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/nz404/firewall404/compare/v2.0.1...v2.0.2
