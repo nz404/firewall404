@@ -29,7 +29,7 @@ Manage Linux firewall rules, NAT and network interfaces from a small Go web pane
 
 </details>
 
-[2.2.0 release notes](docs/release.md) · [Release downloads](https://github.com/nz404/firewall404/releases) · [Deployment](docs/deploy.md) · [Network and rules](docs/rules.md) · [VM checks](docs/vm.md)
+[2.2.1 release notes](docs/release.md) · [Release downloads](https://github.com/nz404/firewall404/releases) · [Deployment](docs/deploy.md) · [Network and rules](docs/rules.md) · [VM checks](docs/vm.md)
 
 Select the **Firewall 404** logo to return to the dashboard. The menu follows your account role. Open **Help → Documentation** for guides or **Help → About Firewall 404** for the installed version.
 
@@ -114,23 +114,23 @@ APT authenticates InRelease or Release.gpg and checks the package hashes in the 
 
 ## Install a package
 
-The examples below apply after v2.2.0 is published. To test an unreleased build, build from the beta commit and verify the installed build marker as described in the [VM checks](docs/vm.md).
+The examples below apply after v2.2.1 is published. To test an unreleased build, build from the beta commit and verify the installed build marker as described in the [VM checks](docs/vm.md).
 
-Use a Linux host with systemd, nftables and IPv6 support. Keep console access and a second SSH session available. Check the architecture with `uname -m`. Download the matching package, `SHA256SUMS`, `SHA256SUMS.asc` and `firewall404.asc` from [GitHub Releases](https://github.com/nz404/firewall404/releases) for v2.2.0.
+Use a Linux host with systemd, nftables and IPv6 support. Keep console access and a second SSH session available. Check the architecture with `uname -m`. Download the matching package, `SHA256SUMS`, `SHA256SUMS.asc` and `firewall404.asc` from [GitHub Releases](https://github.com/nz404/firewall404/releases) for v2.2.1.
 
 | System | CPU | Package |
 | --- | --- | --- |
-| Debian / Ubuntu | amd64 | `firewall404_2.2.0-1_amd64.deb` |
-| Debian / Ubuntu | arm64 | `firewall404_2.2.0-1_arm64.deb` |
-| Fedora / RHEL family | x86_64 | `firewall404-2.2.0-1.x86_64.rpm` |
-| Fedora / RHEL family | aarch64 | `firewall404-2.2.0-1.aarch64.rpm` |
+| Debian / Ubuntu | amd64 | `firewall404_2.2.1-1_amd64.deb` |
+| Debian / Ubuntu | arm64 | `firewall404_2.2.1-1_arm64.deb` |
+| Fedora / RHEL family | x86_64 | `firewall404-2.2.1-1.x86_64.rpm` |
+| Fedora / RHEL family | aarch64 | `firewall404-2.2.1-1.aarch64.rpm` |
 
 Use `install.sh` from a trusted checkout and set `expected` to the full 40-digit release signing fingerprint from an independent maintainer announcement. The key offered alongside the download cannot establish trust on its own. With GnuPG installed, run one block in the download directory. Replace `./install.sh` with the path to your trusted installer. Stop if verification fails.
 
 **Debian and Ubuntu**
 
 ```bash
-pkg="firewall404_2.2.0-1_$(dpkg --print-architecture).deb"
+pkg="firewall404_2.2.1-1_$(dpkg --print-architecture).deb"
 bash ./install.sh --fingerprint "$expected" --verify "./$pkg" &&
   sudo apt install "./$pkg"
 ```
@@ -138,7 +138,7 @@ bash ./install.sh --fingerprint "$expected" --verify "./$pkg" &&
 **Fedora and RHEL family**
 
 ```bash
-pkg="firewall404-2.2.0-1.$(uname -m).rpm"
+pkg="firewall404-2.2.1-1.$(uname -m).rpm"
 bash ./install.sh --fingerprint "$expected" --verify "./$pkg" &&
   sudo dnf install "./$pkg"
 ```
@@ -653,7 +653,7 @@ Follow the terminal for errors, backup location and final service status.
 The stable APT and DNF repositories carry the latest release. The picker
 checks the most recent 100 GitHub releases for the host architecture and
 package format. It excludes drafts, prereleases and missing signature assets.
-Version 2.2.0 offers newer stable 2.x releases. Downgrades stay within the same reviewed patch series. A 2.2.x installation cannot select 2.1.x. The list may be empty until a later release is published. Never
+Version 2.2.1 offers newer stable 2.x releases. Downgrades stay within the same reviewed patch series. A 2.2.x installation cannot select 2.1.x. The list may be empty until a later release is published. Never
 downgrade to an unsigned package. Older releases can remove security fixes,
 settings or the updater itself. Use the native repository to return to the
 latest release if the updater is absent.

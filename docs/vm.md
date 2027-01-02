@@ -1,4 +1,4 @@
-# Firewall 404 v2.2.0 beta checks
+# Firewall 404 v2.2.1 beta checks
 
 Use disposable Linux VMs with console access, two network adapters and snapshots. Keep a second client on a different source network. Run the package checks on Debian or Ubuntu amd64 and arm64 and on an RPM-based distribution x86_64 and aarch64. Keep the primary SSH link up when testing the secondary adapter. Never run the integration tests on a production machine.
 
@@ -23,7 +23,7 @@ fields before sharing it. The health check makes external connections.
 
 ## Software update checks
 
-1. Upgrade a disposable 2.1.1 VM with a native candidate package. Keep its configuration, run `sudo firewall404-activate --resume` and compare users, rules, history and SSH access. Verify **Help → About** reports 2.2.0.
+1. Upgrade a disposable 2.2.0 VM with a native candidate package. Keep its configuration, run `sudo firewall404-activate --resume` and compare users, rules, history and SSH access. Verify **Help → About** reports 2.2.1.
 2. Compare `sudo firewall404-update --check` with **System → Update**. Only administrators should see this page. An empty list is expected when no compatible alternative is published. A network error must be reported separately.
 3. With a signed compatible target available, test cancellation and the five-minute expiry of `sudo firewall404-update --panel`. Check that pending network changes and a paused firewall prevent installation. Try an incorrect signing fingerprint and verify the installed version and both services remain unchanged.
 4. On a snapshot, retry with the trusted fingerprint and a disposable public age key. Verify the encrypted archive can be decrypted offline. Check the requested package version, both services, a new SSH connection and panel login. Verify a second request requires new console authorization. Test a downgrade only from a later 2.2.x patch to a signed earlier 2.2.x package.
@@ -206,7 +206,7 @@ for arch in amd64 arm64; do
 done
 ```
 
-Check that the package version is 2.2.0 before installing. After installation, compare the contents of `/usr/lib/firewall404/BUILD-COMMIT` with the output of `git rev-parse HEAD` from the checkout used for the build. Use a candidate commit for packaging. To exercise the embedded UI with mocked HTTP responses on a Chrome workstation with Node.js 20 or later, run the following in the project root. Playwright Core (Apache-2.0) is only used for this test.
+Check that the package version is 2.2.1 before installing. After installation, compare the contents of `/usr/lib/firewall404/BUILD-COMMIT` with the output of `git rev-parse HEAD` from the checkout used for the build. Use a candidate commit for packaging. To exercise the embedded UI with mocked HTTP responses on a Chrome workstation with Node.js 20 or later, run the following in the project root. Playwright Core (Apache-2.0) is only used for this test.
 
 ```bash
 npm install --prefix bin --no-save --ignore-scripts playwright-core@1.66.1
