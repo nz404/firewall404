@@ -39,6 +39,14 @@ overrides:
       - iproute
       - gawk
 contents:
+  - src: bin/firewall404-update
+    dst: /usr/sbin/firewall404-update
+    file_info:
+      mode: 0755
+  - src: install.sh
+    dst: /usr/lib/firewall404/verify-release
+    file_info:
+      mode: 0755
   - src: bin/preinstall.sh
     dst: /usr/lib/firewall404/preflight.sh
     file_info:
@@ -89,6 +97,22 @@ contents:
       mode: 0644
   - src: deploy/systemd/firewall404d.service
     dst: /usr/lib/systemd/system/firewall404d.service
+    file_info:
+      mode: 0644
+  - src: deploy/systemd/firewall404-modem@.service
+    dst: /usr/lib/systemd/system/firewall404-modem@.service
+    file_info:
+      mode: 0644
+  - src: deploy/systemd/firewall404-pptp@.service
+    dst: /usr/lib/systemd/system/firewall404-pptp@.service
+    file_info:
+      mode: 0644
+  - src: deploy/systemd/firewall404-l2tp@.service
+    dst: /usr/lib/systemd/system/firewall404-l2tp@.service
+    file_info:
+      mode: 0644
+  - src: deploy/systemd/firewall404-pppoe@.service
+    dst: /usr/lib/systemd/system/firewall404-pppoe@.service
     file_info:
       mode: 0644
   - src: deploy/systemd/sysusers.conf

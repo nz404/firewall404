@@ -401,26 +401,28 @@ function draw() {
     .map((row) => renderRule(row.rule, panelNav.filtered() || Boolean(search) || status !== 'all', row.status));
   $('resultCount').textContent = items.length;
   if (!items.length) {
+    const canClear = rows.length || $('ruleTypeFilter').value !== 'all';
     const empty = el('li', '');
     empty.className = 'empty';
     const icon = (
-      rows.length ? $('find').previousElementSibling : document.querySelector('.tile .icon')
+      canClear ? $('find').previousElementSibling : document.querySelector('.tile .icon')
     ).cloneNode(true);
     empty.append(
       icon,
       el(
         'strong',
-        rows.length
+        canClear
           ? tr('Tidak ada rule yang cocok.', 'No matching rules.')
           : tr('Belum ada rule', 'No rules yet'),
       ),
     );
-    if (rows.length)
+    if (canClear)
       empty.append(
         action(tr('Hapus filter', 'Clear filters'), () => {
           $('find').value = '';
           $('statusFilter').value = 'all';
-          draw();
+          $('ruleTypeFilter').value = 'all';
+          $('ruleTypeFilter').onchange();
         }),
       );
     else if (admin() && !panelNav.filtered())
@@ -436,6 +438,13 @@ function draw() {
 }
 
 $('statusFilter').onchange = draw;
+$('ruleTypeFilter').onchange = () => {
+  if (!$('ruleTypeFilter').hidden) {
+    const type = $('ruleTypeFilter').value;
+    history.replaceState(null, '', '#/firewall/rules' + (type === 'all' ? '' : '?type=' + type));
+  }
+  draw();
+};
 document.addEventListener('click', (event) => {
   if (!event.target.closest('#backups')) $('backups').open = false;
 });
@@ -536,7 +545,7 @@ ruleEditor.onsubmit = run(async () => {
   ruleEditor.hidden = true;
   await load();
 });
-$('add').onclick = () => openRuleEditor();
+$('add').onclick = () => openRuleEditor($('ruleTypeFilter').value === 'filter' ? { type: 'filter' } : undefined);
 $('cancel').onclick = () => (ruleEditor.hidden = true);
 $('find').oninput = draw;
 function revealPassword(visible) {
@@ -691,7 +700,12 @@ $('restore').onchange = run(async (e) => {
   panel.addEventListener('viewchange', refresh);
 })();
 
+function clearISPPassword() {
+  $('uplinkPanel').querySelectorAll('input[type=password]').forEach(field => { field.value = ''; });
+}
+
 function clearSecrets() {
+  clearISPPassword();
   $('notifications').querySelectorAll('input').forEach((input) => { input.value = ''; });
   $('qr').removeAttribute('src');
   $('manual').textContent = '';
@@ -706,10 +720,73 @@ function clearSecrets() {
 }
 
 function showPane(key) {
-  if (['users', 'policy', 'notifications'].includes(key) && !admin()) key = 'account';
+  if (['users', 'policy', 'notifications', 'software'].includes(key) && !admin()) key = 'account';
   if (pane !== key) clearSecrets();
   pane = key;
+  if (key === 'software' && $('software').dataset.lang !== language) drawSoftware();
+  if (key !== 'software') {
+    $('software').replaceChildren();
+    delete $('software').dataset.lang;
+  }
   for (const item of $('panes').children) item.hidden = item.id !== pane;
+}
+
+function drawSoftware() {
+  const box = $('software'), result = el('div', ''), status = el('p', '');
+  box.dataset.lang = language;
+  status.setAttribute('role', 'status');
+  const check = action(tr('Periksa versi', 'Check versions'), async () => {
+    check.disabled = true;
+    result.replaceChildren();
+    status.textContent = tr('Memeriksa GitHub Releases…', 'Checking GitHub Releases…');
+    let data;
+    try {
+      data = await api('software/check', {});
+    } finally {
+      status.textContent = '';
+      check.disabled = false;
+    }
+    if (!data.versions.length) {
+      status.textContent = tr('Tidak ada versi lain yang kompatibel.', 'No other compatible versions found.');
+      return;
+    }
+    const label = el('label', tr('Versi tujuan', 'Target version')), select = el('select', '');
+    const notes = el('a', tr('Catatan rilis', 'Release notes')), warning = el('p', '');
+    notes.target = '_blank';
+    notes.rel = 'noopener noreferrer';
+    select.id = 'softwareTarget';
+    const down = v => v.localeCompare(me.appVersion, 'en', { numeric: true }) < 0;
+    for (const v of data.versions)
+      select.add(new Option('v' + v + ' · ' + (down(v) ? 'Downgrade' : 'Upgrade'), v));
+    label.append(select);
+    const apply = action('', async () => {
+      if (state.pending || state.deadline || state.paused) throw Error(tr('Selesaikan perubahan dan aktifkan firewall terlebih dahulu'));
+      const version = select.value;
+      await secure('software/install', { version }, apply.textContent + ' · ' + me.appVersion + ' → ' + version, false, true);
+      select.disabled = apply.disabled = true;
+      status.textContent = tr('Permintaan diterima. Pantau konsol, lalu masuk kembali dan periksa versi.', 'Request accepted. Monitor the console, then sign in again and verify the version.');
+    });
+    apply.id = 'softwareInstall';
+    select.onchange = () => {
+      const older = down(select.value);
+      notes.href = 'https://github.com/nz404/firewall404/releases/tag/v' + encodeURIComponent(select.value);
+      warning.textContent = older
+        ? tr('Downgrade dapat menghapus perbaikan keamanan dan fitur pembaruan. Siapkan snapshot VPS.', 'Downgrading may remove security fixes and the updater. Keep a VPS snapshot.')
+        : tr('Pastikan konsol pemulihan tersedia.', 'Keep a recovery console available.');
+      apply.className = older ? 'danger' : 'primary';
+      apply.textContent = older ? 'Downgrade' : 'Upgrade';
+      apply.disabled = !data.armed || !!(state.pending || state.deadline || state.paused);
+    };
+    select.onchange();
+    if (!data.armed) status.textContent = tr('Buka izin dari konsol lalu periksa lagi.', 'Authorize from the console, then check again.');
+    result.append(label, notes, warning, apply);
+  });
+  box.replaceChildren(el('h3', 'Firewall 404 · v' + me.appVersion),
+    el('p', tr('Pilih rilis stabil dari GitHub. Tanda tangan diverifikasi sebelum instalasi. Kedua layanan berhenti sementara untuk backup terenkripsi dan instalasi.',
+      'Choose a stable GitHub release. The signature is verified before installation. Both services stop briefly for an encrypted backup and installation.')),
+    el('p', tr('Untuk mengizinkan satu instalasi selama 5 menit, jalankan di konsol server dan biarkan tetap terbuka.',
+      'To authorize one installation for 5 minutes, run this on the server and keep the console open.')),
+    el('code', 'sudo firewall404-update --panel'), el('p', ''), check, status, result);
 }
 
 function sessionItem(row) {
@@ -959,19 +1036,19 @@ const panelNav = (() => {
       ['policy', 'Access Policy', 'Kebijakan Akses', 'settings', 'policy', true],
       ['notifications', 'Notifications', 'Notifikasi', 'settings', 'notifications', true],
       ['backup', 'Backup & History', 'Backup & Riwayat', 'history', 'historyPanel', true],
+      ['update', 'Update', 'Pembaruan', 'settings', 'software', true],
       ['advanced', 'Advanced', 'Lanjutan', 'settings', 'network'],
     ]],
     ['interfaces', 'Interfaces', 'Interface', [
       ['overview', 'Overview', 'Ikhtisar', 'network', 'Links'],
       ['zones', 'Assignments & Zones', 'Penetapan & Zona', 'network', 'Zones'],
-      ['addresses', 'IP Addresses', 'Alamat IP', 'network', 'Addresses'],
+      ['ipv4', 'IPv4', 'IPv4', 'network', 'ipv4'],
+      ['ipv6', 'IPv6', 'IPv6', 'network', 'ipv6'],
       ['vlan-bridge', 'VLAN & Bridge', 'VLAN & Bridge', 'network', 'Links'],
-      ['routes', 'Static Routes', 'Rute Statis', 'network', 'Routes'],
       ['multi-wan', 'Multi-WAN', 'Multi-WAN', 'network', 'MultiWAN', true],
     ]],
     ['firewall', 'Firewall', 'Firewall', [
-      ['rules', 'Rules', 'Aturan', 'rules'],
-      ['nat', 'NAT', 'NAT', 'rules'],
+      ['rules', 'Rules & NAT', 'Aturan & NAT', 'rules'],
       ['aliases', 'Aliases', 'Alias', 'aliases'],
       ['schedules', 'Schedules', 'Jadwal', 'rules'],
       ['linux', 'Linux Rules', 'Aturan Linux', 'linux', null, true],
@@ -990,10 +1067,21 @@ const panelNav = (() => {
       ['wireguard', 'WireGuard', 'WireGuard', 'network', 'WireGuard', true],
     ]],
     ['status', 'Status', 'Status', [
+      ['ipv4', 'IPv4', 'IPv4', 'dashboard', 'ipv4', true],
+      ['ipv6', 'IPv6', 'IPv6', 'dashboard', 'ipv6', true],
       ['live-log', 'Live Log', 'Log Langsung', 'log', 'packetPanel', true],
       ['connections', 'Connections', 'Koneksi', 'dashboard', 'connections', true],
       ['health', 'Service Health', 'Status Layanan', 'dashboard', 'health', false],
       ['audit', 'Audit Log', 'Log Audit', 'log', 'logs', true],
+    ]],
+    ['diagnostics', 'Diagnostics', 'Diagnostik', [
+      ['health', 'Health Check', 'Pemeriksaan Sistem', 'diagnostic', 'health', true],
+      ['probes', 'Network Tests', 'Uji Jaringan', 'diagnostic', 'probes', true],
+      ['tables', 'Network Tables', 'Tabel Jaringan', 'diagnostic', 'tables', true],
+      ['services', 'Service Control', 'Kontrol Layanan', 'diagnostic', 'services', true],
+      ['logs', 'Service Logs', 'Log Layanan', 'diagnostic', 'log', true],
+      ['rules', 'Active Ruleset', 'Ruleset Aktif', 'diagnostic', 'rules', true],
+      ['why', 'Why is this blocked?', 'Mengapa diblokir?', 'diagnostic', 'why', true],
     ]],
     ['help', 'Help', 'Bantuan', [
       ['docs', 'Documentation', 'Dokumentasi', 'docs'],
@@ -1053,6 +1141,8 @@ const panelNav = (() => {
     $('firewallTabs').replaceChildren();
     $('firewallTabs').setAttribute('aria-label', 'Firewall');
     $('statusTabs').replaceChildren();
+    $('diagnosticTabs').replaceChildren();
+    $('diagnosticTabs').setAttribute('aria-label', tr('Diagnostik', 'Diagnostics'));
     $('statusTabs').setAttribute('aria-label', 'Status');
     for (const [group, en, id, items] of groups) {
       const title = tr(id, en), wrap = el('div', ''), button = el('button', title), list = el('div', '');
@@ -1074,6 +1164,7 @@ const panelNav = (() => {
         if (group === 'interfaces') $('interfaceTabs').append(link.cloneNode(true));
         if (group === 'firewall') $('firewallTabs').append(link.cloneNode(true));
         if (group === 'status') $('statusTabs').append(link.cloneNode(true));
+        if (group === 'diagnostics') $('diagnosticTabs').append(link.cloneNode(true));
         pages.set(path, { title, label, view, key, link, button, target });
         list.append(link);
       }
@@ -1105,6 +1196,19 @@ const panelNav = (() => {
       build();
     }
     let path = location.hash.slice(2);
+    if (path !== 'interfaces/ipv4' && path !== 'interfaces/overview') clearISPPassword();
+    if (/^interfaces\/(addresses|routes|wan)$/.test(path)) {
+      path = 'interfaces/ipv4';
+      history.replaceState(null, '', '#/' + path);
+    }
+    if (path === 'firewall/nat') {
+      path = 'firewall/rules?type=nat';
+      history.replaceState(null, '', '#/' + path);
+    }
+    const ruleScope = /^firewall\/rules\?type=(filter|nat)$/.exec(path);
+    if (ruleScope) path = 'firewall/rules';
+    $('ruleTypeFilter').value = ruleScope?.[1] || 'all';
+    $('ruleTypeFilter').hidden = path !== 'firewall/rules';
     if (!location.hash.startsWith('#/') || !pages.has(path)) {
       path = 'dashboard';
       history.replaceState(null, '', '#/dashboard');
@@ -1125,13 +1229,18 @@ const panelNav = (() => {
     if (settingsOpen) showPane(page.key);
     const isStatus = path.startsWith('status/');
     $('statusTabs').hidden = !isStatus;
+    $('diagnosticView').hidden = $('diagnosticTabs').hidden = page.view !== 'diagnostic';
+    if (page.view === 'diagnostic') {
+      $('diagnosticView').querySelector('h2').textContent = page.label;
+      drawDiagnostics(page.key);
+    } else $('diagnosticPanel').replaceChildren();
     $('systemTabs').hidden = !path.startsWith('system/');
     $('serviceTabs').hidden = !path.startsWith('services/');
     $('servicePanel').dataset.page = path === 'services/dns' ? 'dns' : 'dhcp';
     $('interfaceTabs').hidden = !path.startsWith('interfaces/');
     $('firewallTabs').hidden = !path.startsWith('firewall/');
     for (const tab of document.querySelectorAll('.pageTabs a')) {
-      if (tab.hash === location.hash) tab.setAttribute('aria-current', 'page');
+      if (tab.hash === '#/' + path) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     }
     $('statusLogs').hidden = page.view !== 'log';
@@ -1139,10 +1248,15 @@ const panelNav = (() => {
     $('packetPanel').hidden = page.key !== 'packetPanel' || !admin();
     $('logs').hidden = page.key !== 'logs' || !admin();
     $('packetDraft').textContent = tr('Draf', 'Draft');
+    const ipPage = isStatus && ['ipv4','ipv6'].includes(page.key);
+    $('dashboard').dataset.family = ipPage ? page.key : '';
+    $('ipSummary').hidden = isStatus && !ipPage;
+    $('ipDetails').hidden = !ipPage;
     $('dashboard').hidden = page.view !== 'dashboard';
     $('dashboard').classList.toggle('focused', isStatus);
     $('dashboard').querySelector('h2').textContent = isStatus ? page.label : tr('Dasbor', 'Dashboard');
     $('dashMetrics').hidden = $('trafficPanel').hidden = isStatus;
+    $('healthPanel').hidden = ipPage;
     $('dashMiddle').hidden = $('dashTime').hidden = page.key === 'connections';
     $('dashConnections').hidden = !admin() || page.key === 'health';
     $('cpuCaption').textContent = tr('Penggunaan prosesor', 'Processor usage');
@@ -1154,11 +1268,8 @@ const panelNav = (() => {
     $('aliases').hidden = page.view !== 'aliases';
     if (page.view === 'aliases') $('aliases').querySelector('h2').textContent = page.label;
     $('rulesView').hidden = page.view !== 'rules';
-    $('ruleScope').hidden = !filtered();
-    $('ruleScope').textContent = path === 'firewall/nat'
-      ? tr('Port forwarding, redirect lokal, SNAT, dan masquerade. Ubah prioritas di tab Aturan.',
-           'Port forwarding, local redirects, SNAT and masquerade. Change priorities in Rules.')
-      : tr('Rule dengan waktu mulai atau berakhir. Atur jadwal di editor rule.',
+    $('ruleScope').hidden = path !== 'firewall/schedules';
+    $('ruleScope').textContent = tr('Rule dengan waktu mulai atau berakhir. Atur jadwal di editor rule.',
            'Rules with a start or end time. Set the schedule in the rule editor.');
     $('settingsView').hidden = !settingsOpen;
     if (settingsOpen) $('settingsView').querySelector('h2').textContent = page.label;
@@ -1181,7 +1292,7 @@ const panelNav = (() => {
     $('aboutView').hidden = page.view !== 'about';
     $('aboutVersion').textContent = 'v' + me.appVersion;
     if (netOpen) $('netView').querySelector('h2').textContent = page.label;
-    $('rulesView').querySelector('h2').textContent = filtered() ? page.label : tr('Aturan firewall', 'Firewall Rules');
+    if (page.view === 'rules') $('rulesView').querySelector('h2').textContent = page.label;
     for (const item of pages.values()) item.link.removeAttribute('aria-current');
     page.link.setAttribute('aria-current', 'page');
     for (const b of nav.querySelectorAll('button')) b.classList.toggle('selected', b === page.button);
@@ -1209,11 +1320,11 @@ const panelNav = (() => {
       target.scrollIntoView({ block: 'start' });
     } else $('crumbs').focus({ preventScroll: true });
   }
-  const filtered = () => ['#/firewall/nat', '#/firewall/schedules'].includes(location.hash);
+  const filtered = () => location.hash === '#/firewall/schedules' || $('ruleTypeFilter').value !== 'all';
   function includesRule(rule) {
-    if (location.hash === '#/firewall/nat') return rule.type !== 'filter';
     if (location.hash === '#/firewall/schedules') return Boolean(rule.starts || rule.expires);
-    return true;
+    const type = $('ruleTypeFilter').value;
+    return type === 'all' || (type === 'filter' ? rule.type === 'filter' : rule.type !== 'filter');
   }
   // The two dnsmasq views share one editor and one review transaction.
   function switchServicePage(path) {

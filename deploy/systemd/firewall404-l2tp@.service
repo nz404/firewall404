@@ -1,0 +1,30 @@
+[Unit]
+Description=Firewall 404 isolated L2TP session %i
+BindsTo=firewall404d.service
+After=firewall404d.service
+ConditionPathExists=/var/lib/firewall404d/pppoe/%i/options
+
+[Service]
+Type=simple
+RuntimeDirectory=firewall404-pppoe-%i
+RuntimeDirectoryMode=0700
+BindPaths=/var/lib/firewall404d/pppoe/%i:/etc/ppp
+BindPaths=/run/firewall404-pppoe-%i:/run
+ExecStart=/usr/sbin/firewall404d --l2tp
+KillMode=mixed
+TimeoutStopSec=5
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=true
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_PACKET AF_NETLINK AF_PPPOX AF_UNIX
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SETPCAP CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID
+StandardOutput=null
+StandardError=null
+InaccessiblePaths=-/dev/log

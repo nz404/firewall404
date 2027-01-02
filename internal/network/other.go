@@ -6,7 +6,10 @@ import "errors"
 
 var unsupported = errors.New("rtnetlink requires Linux")
 
-func Read() (View, error) { return View{}, unsupported }
+func AddressAges() map[string]uint64   { return nil }
+func ReadyAddress(string, string) bool { return false }
+func Neighbors() ([]Neighbor, bool)    { return nil, false }
+func Read() (View, error)              { return View{}, unsupported }
 func Run(s []Step, _ bool) error {
 	if len(s) == 0 {
 		return nil

@@ -94,10 +94,11 @@ jobs:
       - name: Verify safe mode traffic, state replication and HA failover
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nftables iptables iproute2 util-linux keepalived conntrackd conntrack
+          sudo apt-get install -y --no-install-recommends nftables iptables iproute2 iputils-ping util-linux keepalived conntrackd conntrack
           sudo systemctl stop keepalived.service conntrackd.service
           sudo modprobe wireguard
           go test -c -o "$RUNNER_TEMP/ha.test" ./internal/firewall
+          sudo unshare --net env FIREWALL404_IP_NS=yes "$RUNNER_TEMP/ha.test" -test.run '^TestIPCounterNamespace$' -test.v -test.timeout 45s | bash test/scripts/require-pass.sh TestIPCounterNamespace
           sudo unshare --net env FIREWALL404_SAFE_NS=yes "$RUNNER_TEMP/ha.test" -test.run '^TestSafeTraffic$' -test.v -test.timeout 90s | bash test/scripts/require-pass.sh TestSafeTraffic
           sudo unshare --net env FIREWALL404_HA_NS=yes "$RUNNER_TEMP/ha.test" -test.run '^TestHATraffic$' -test.v -test.timeout 180s | bash test/scripts/require-pass.sh TestHATraffic
   routing:
@@ -164,8 +165,9 @@ jobs:
       - name: Exercise CAKE, Multi-WAN, GeoIP, WireGuard, DHCP, DNS, zones, live logs and conntrack with IPv4 and IPv6 traffic
         run: |
           sudo apt-get update
-          sudo apt-get install -y nftables iproute2 util-linux dnsmasq-base
+          sudo apt-get install -y nftables iproute2 util-linux dnsmasq-base iputils-ping traceroute
           go test -c -o "$RUNNER_TEMP/zones.test" ./test/integration
+          sudo unshare --net env FIREWALL404_DIAGNOSTIC_NS=yes FIREWALL404_REQUIRE_PROBES=yes "$RUNNER_TEMP/zones.test" -test.run '^TestDiagnosticNamespace$' -test.v -test.timeout 60s | bash test/scripts/require-pass.sh TestDiagnosticNamespace
           for module in ifb sch_cake sch_ingress cls_matchall act_mirred; do sudo modprobe "$module"; done
           sudo unshare --net env FIREWALL404_CAKE_NS=yes "$RUNNER_TEMP/zones.test" -test.run '^TestCAKETraffic$' -test.v -test.timeout 90s | bash test/scripts/require-pass.sh TestCAKETraffic
           sudo unshare --net env FIREWALL404_WAN_NS=yes "$RUNNER_TEMP/zones.test" -test.run '^TestMultiWANTraffic$' -test.v -test.timeout 180s | bash test/scripts/require-pass.sh TestMultiWANTraffic

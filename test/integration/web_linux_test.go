@@ -66,6 +66,9 @@ func TestWebVM(t *testing.T) {
 	if os.Getenv("FW404_FROM_210") == "yes" {
 		fromVersion = "2.1.0"
 	}
+	if os.Getenv("FW404_FROM_211") == "yes" {
+		fromVersion = "2.1.1"
+	}
 	prefix := ""
 	if upgrade {
 		prefix = "/opt/firewall404-" + fromVersion + "/"
@@ -187,7 +190,7 @@ func TestWebVM(t *testing.T) {
 		api("confirm", obj{"revision": base, "password": password}, 200)
 		before := api("backup", nil, 200)
 		var oldHistory obj
-		if fromVersion == "2.1.0" {
+		if fromVersion == "2.1.0" || fromVersion == "2.1.1" {
 			oldHistory = api("history", nil, 200)
 		}
 		api("logout", obj{}, 200)

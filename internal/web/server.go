@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"firewall404/internal/dashboard"
+	"firewall404/internal/diagnostic"
 	"firewall404/internal/firewall"
 	"firewall404/internal/identity"
 	"firewall404/internal/panel"
@@ -53,6 +54,8 @@ type Server struct {
 	haDraft                  haReview
 	pullHA                   func(*policy.HA) (sharedPolicy, error)
 	geo                      geoCache
+	updateCheck              time.Time
+	diagnostics              diagnostic.Gate
 	review                   string
 	reviewUntil, retryBackup time.Time
 	backupFailed             bool
@@ -163,7 +166,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			name = "index.html"
 		}
 		switch name {
-		case "index.html", "theme.js", "app.js", "language.js", "linux.js", "network.js", "zones.js", "packets.js", "dashboard.js", "services.js", "history.js", "protection.js", "wireguard.js", "geo.js", "multiwan.js", "ha.js", "routing.js", "inspection.js", "shaping.js", "app.css":
+		case "index.html", "theme.js", "app.js", "diagnostic.js", "language.js", "linux.js", "network.js", "zones.js", "packets.js", "dashboard.js", "services.js", "history.js", "protection.js", "wireguard.js", "geo.js", "multiwan.js", "ha.js", "routing.js", "inspection.js", "shaping.js", "app.css":
 			if r.Method != "GET" && r.Method != "HEAD" {
 				http.Error(w, "Method", 405)
 				return
@@ -215,7 +218,7 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 	switch r.Method {
 	case "GET":
 		switch op {
-		case "me", "state", "settings", "audit", "history", "backup", "live", "inventory", "packets", "dashboard", "conntrack", "protection", "services", "multiwan", "ha", "routing", "inspection", "shaping":
+		case "me", "state", "settings", "audit", "history", "backup", "live", "uplinks", "ipstatus", "inventory", "packets", "dashboard", "conntrack", "protection", "services", "multiwan", "ha", "routing", "inspection", "shaping":
 		default:
 			return nil, fault{404, "Tidak ditemukan"}
 		}
@@ -263,6 +266,18 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 	}
 	if r.Method == "GET" {
 		switch op {
+		case "uplinks", "ipstatus":
+			if !a.admin() {
+				return nil, denied
+			}
+			if err = tx.Commit(); err != nil {
+				return nil, err
+			}
+			reply, e := s.fw.Call(firewall.Request{Op: op})
+			if e != nil || reply.Uplinks == nil {
+				return nil, unavailable(e)
+			}
+			return reply.Uplinks, nil
 		case "inventory":
 			if err = tx.Commit(); err != nil {
 				return nil, err
@@ -289,13 +304,16 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 			if err = tx.Commit(); err != nil {
 				return nil, err
 			}
-			status, err := s.fw.Call(firewall.Request{Op: "status"})
+			status, err := s.fw.Call(firewall.Request{Op: "dashboard"})
 			if err != nil {
 				return nil, unavailable(err)
 			}
 			metrics := s.monitor.Read(now)
 			metrics.LiveLog = status.LiveLog
-			return metrics, nil
+			return struct {
+				dashboard.Metrics
+				IP *firewall.IPSample `json:"ip"`
+			}{metrics, status.IP}, nil
 		case "live", "packets", "conntrack", "protection", "services", "multiwan", "ha", "routing", "inspection", "shaping":
 			if !a.admin() {
 				return nil, denied
@@ -374,6 +392,16 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, op string) (any
 		if !a.admin() {
 			return nil, denied
 		}
+	case "diagnostic":
+		if !a.admin() {
+			return nil, denied
+		}
+		return s.diagnose(r.Context(), tx, a, raw, now)
+	case "software/check", "software/install":
+		if !a.admin() {
+			return nil, denied
+		}
+		return s.software(r.Context(), tx, a, op, raw, now)
 	case "notifications/save", "notifications/test":
 		if !a.admin() {
 			return nil, denied

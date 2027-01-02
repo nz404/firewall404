@@ -74,6 +74,9 @@ func (e *Engine) change(t *trial, undo bool) error {
 
 func (e *Engine) verify(t *trial) error {
 	if t.Network != nil {
+		if u := t.Network.Uplink; u != nil {
+			return e.verifyUplink(u.After)
+		}
 		return network.Verify(t.Network.Plan.Apply)
 	}
 	if t.Rule != nil {
@@ -110,7 +113,8 @@ func (e *Engine) begin(s policy.Snapshot, t *trial) (Reply, error) {
 	if t == nil {
 		err = e.install(s)
 	} else {
-		if err = e.change(t, false); err == nil {
+		// DHCP runs asynchronously. Verify its lease during confirmation.
+		if err = e.change(t, false); err == nil && (t.Network == nil || t.Network.Uplink == nil) {
 			err = e.verify(t)
 		}
 	}

@@ -27,6 +27,18 @@ module_menu <<< '' >/dev/null
 (( ${#selected[@]} == 0 ))
 module_menu <<< $'999\n1 3 3 6' >/dev/null
 [[ ${#selected[@]} == 3 && ${selected[routing]} && ${selected[vpn]} && ${selected[conntrackd]} ]]
+module_menu <<< 8 >/dev/null
+[[ ${#selected[@]} == 1 && ${selected[uplink]} && ${pkg[uplink]} == network-manager ]]
+module_menu <<< 13 >/dev/null
+[[ ${selected[modem]} == 1 && ${pkg[modem]} == ppp ]]
+module_menu <<< 12 >/dev/null
+[[ ${#selected[@]} == 1 && ${selected[pptp]} && ${pkg[pptp]} == pptp-linux ]]
+module_menu <<< 10 >/dev/null
+[[ ${#selected[@]} == 1 && ${selected[l2tp]} && ${pkg[l2tp]} == xl2tpd ]]
+module_menu <<< 11 >/dev/null
+[[ ${#selected[@]} == 2 && ${selected[l2tp]} && ${selected[ike]} && ${pkg[ike]} == strongswan-swanctl ]]
+module_menu <<< 9 >/dev/null
+[[ ${#selected[@]} == 1 && ${selected[pppoe]} && ${pkg[pppoe]} == ppp ]]
 module_menu <<< 7 >/dev/null
 (( ${#selected[@]} == 6 ))
 [[ $(frr_source) == *'bookworm frr-10' ]]

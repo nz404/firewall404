@@ -121,7 +121,11 @@ func serveOne(conn net.Conn, h Handler) {
 func exchange(c net.Conn, q firewall.Request) (firewall.Reply, error) {
 	defer c.Close()
 	var reply firewall.Reply
-	c.SetDeadline(time.Now().Add(90 * time.Second))
+	timeout := 90 * time.Second
+	if q.Op == "diagnostic" {
+		timeout = 20 * time.Second
+	}
+	c.SetDeadline(time.Now().Add(timeout))
 	if err := json.NewEncoder(c).Encode(q); err != nil {
 		return reply, err
 	}

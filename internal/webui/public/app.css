@@ -854,6 +854,18 @@ pre:empty {
   border-top: 1px solid var(--line);
   padding-top: 24px;
 }
+#software code {
+  overflow-wrap: anywhere;
+}
+#software > div {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+#software select {
+  display: block;
+  margin-top: 6px;
+}
 #panes p {
   font-size: 0.94rem;
   margin-block: 9px 16px;
@@ -1455,6 +1467,44 @@ dialog .actions {
 .toolbar #avatar { width: 31px; height: 31px; color: #fff; background: #345fe9; }
 .toolbar .accountTag { overflow: hidden; }
 #primaryNav { gap: 2px; }
+#diagnosticView h2 { font-size: 1.45rem; }
+#diagnosticPanel { padding: clamp(14px, 2vw, 20px); margin-top: 14px; }
+#diagnosticPanel p { margin: 0 0 14px; font-size: 14px; }
+#diagnosticPanel .diagFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+#diagnosticPanel .diagFields:empty, #diagnosticPanel [role=status]:empty { display: none; }
+#diagnosticPanel :is(input, select, form, label) { min-width: 0; width: 100%; }
+#diagnosticPanel form { display: block; }
+#diagnosticPanel .diagChecks, #diagnosticPanel pre {
+  max-height: 54vh;
+  max-width: 100%;
+  overflow: auto;
+}
+#diagnosticPanel pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  background: var(--tint);
+  color: var(--ink);
+  font-size: 13px;
+}
+#diagnosticPanel table { width: 100%; border-collapse: collapse; font-size: 14px; }
+#diagnosticPanel :is(td, th) { text-align: start; padding: 9px; white-space: normal; border-bottom: 1px solid var(--line); }
+#diagnosticPanel th { background: var(--soft); font-size: 13px; color: var(--muted); }
+#diagnosticPanel [role=status] { font-weight: 600; margin: 15px 0 10px; color: var(--ink); }
+#diagnosticPanel .diagChecks + pre { margin-top: 12px; }
+@media (max-width: 640px) {
+  #diagnosticPanel :is(table, tbody, td) { display: block; }
+  #diagnosticPanel tr:first-child { display: none; }
+  #diagnosticPanel tr { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+  #diagnosticPanel td { border: 0; padding: 3px; }
+  #diagnosticPanel td:last-child { grid-column: 1/-1; }
+  #diagnosticPanel td:empty { display: none; }
+}
 #primaryNav > div { display: flex; }
 #primaryNav button { display: flex; align-items: center; gap: 9px; white-space: nowrap; min-height: 39px; }
 #primaryNav button::after {
@@ -1605,7 +1655,7 @@ html:has(#pending:not([hidden])) { scroll-padding-top: 180px; }
 .pageTabs a { padding: 9px 14px; color: var(--muted); border-bottom: 2px solid transparent; }
 .pageTabs a[aria-current], .pageTabs a:hover { color: var(--blue); border-color: currentColor; }
 #dashboard.focused #dashMiddle { grid-template-columns: minmax(0,1fr); }
-#dashboard.focused .dashMore, #dashboard.focused .dashHead h3,
+#dashboard.focused .dashMore, #dashboard.focused:not([data-family^="ipv"]) .dashHead h3,
 #dashboard.focused #healthPanel .dashHead { display: none; }
 #dashboard.focused #dashServices { margin: 0; }
 #dashboard.focused #dashServices > div:first-child { border: 0; }
@@ -2186,4 +2236,45 @@ html:has(#pending:not([hidden])) { scroll-padding-top: 180px; }
   #login .language select { font-size: 13px; }
   #login .language .icon:first-child { display: none; }
   #login .language select { padding-left: 2px; }
+}
+
+#uplinkPanel > div, #uplinkPanel form { display: grid; gap: 14px; min-width: 0; }
+#uplinkPanel .zoneRow > * { min-width: 0; overflow-wrap: anywhere; }
+#uplinkPanel .uplinkToggle { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+#uplinkPanel .uplinkToggle input { width: auto; }
+#uplinkPanel summary { cursor: pointer; padding: 10px 0; }
+#uplinkPanel .actions { flex-wrap: wrap; }
+
+#uplinkPanel:not([hidden]) + section ~ #inventoryPanel { margin-top:14px; }
+#ipSummary { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,410px),1fr)); gap:12px; }
+#ipSummary > small { grid-column:1/-1; color:var(--muted); }
+.ipCard .dashHead { margin-bottom:10px; }
+.ipCard a { color:var(--blue); text-decoration:none; }
+.ipCard a:hover { text-decoration:underline; }
+.ipCard circle.rx { fill:var(--blue); }
+.ipCard circle.tx { fill:var(--tx); }
+.ipCard h3, .ipAddresses { overflow-wrap:anywhere; }
+.ipAddresses { display:block; margin-bottom:6px; color:var(--muted); }
+.ipCard .ipNumbers { display:grid; grid-template-columns:32px 1fr auto auto; gap:10px; padding:6px 0; font-size:13px; align-items:baseline; }
+.ipNumbers.rx strong { color:var(--blue); }
+.ipNumbers.tx strong { color:var(--tx); }
+.ipCard svg { display:block; width:100%; max-height:130px; margin:8px 0; background:var(--soft); border-bottom:1px solid var(--line); }
+.ipCard path { fill:none; stroke:var(--blue); stroke-width:2; vector-effect:non-scaling-stroke; }
+.ipCard path.tx { stroke:var(--tx); stroke-dasharray:6 3; }
+#ipSelect { width:auto; max-width:70%; }
+#ipDetails .zoneRow { margin-top:12px; }
+#ipDetails .zoneRow > div, #ipDetails td { min-width:0; overflow-wrap:anywhere; }
+#ipDetails h3 { margin:16px 0 8px; }
+#ipDetails table { width:100%; text-align:left; border-collapse:collapse; table-layout:fixed; font-size:13px; }
+#ipDetails :is(td,th) { padding:8px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+#ipDetails th { color:var(--muted); }
+#dashboard[data-family^="ipv"] #dashMiddle { display:none; }
+@media(max-width:680px) {
+  .ipCard .ipNumbers { grid-template-columns:32px 1fr auto; }
+  .ipCard .ipNumbers span:last-child { grid-column:2/-1; color:var(--muted); }
+  #ipDetails thead { display:none; }
+  #ipDetails :is(tbody,tr) { display:block; }
+  #ipDetails tr { padding:6px 0; border-bottom:1px solid var(--line); }
+  #ipDetails td { display:grid; grid-template-columns:35% 1fr; border:0; padding:5px 0; }
+  #ipDetails td::before { content:attr(data-label); color:var(--muted); }
 }

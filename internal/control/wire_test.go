@@ -4,6 +4,8 @@ import "testing"
 
 func TestStrictWire(t *testing.T) {
 	for _, raw := range []string{
+		`{"op":"diagnostic","diagnostic":{"tool":"ping","argv":["-f"]}}`,
+		`{"op":"diagnostic","diagnostic":{"tool":"log","unit":"web","unit":"sshd"}}`,
 		`{"op":"protection/update","feed":{"source":{"kind":"ip","url":"a","url":"b"}}}`,
 		`{"op":"protection/update","feed":{"data":"192.0.2.1","path":"/etc/hosts"}}`,
 		`{"op":"apply","config":{"zones":{"protection":{"lan":"off","lan":"block"}}}}`,

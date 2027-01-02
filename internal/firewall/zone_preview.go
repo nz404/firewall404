@@ -126,7 +126,7 @@ func checkZoneLinks(z *policy.ZoneConfig, steps []network.Step) error {
 	}
 	for _, group := range z.Groups {
 		for _, dev := range group.Interfaces {
-			if !present[dev] {
+			if !present[dev] && !(group.Name == "WAN" && network.PPPDevice.MatchString(dev)) {
 				return fmt.Errorf("zone interface %s is unavailable or loopback", dev)
 			}
 		}
