@@ -46,10 +46,11 @@ function networkSteps(...steps) {
   return reviewNetwork({ steps, override: $('override').checked });
 }
 
-function editNetwork(kind, old = {}) {
+function editNetwork(kind, old = {}, target = '') {
   const box = $('netFields');
   box.replaceChildren();
-  $('netTitle').textContent = (old.name ? 'Edit' : tr('Tambah', 'Add')) + ' · ' + kind.toUpperCase();
+  const title = {address:tr('Alamat IP','IP address'),route:tr('Rute','Route'),bridge:'Bridge',vlan:'VLAN',mtu:'MTU'};
+  $('netTitle').textContent = (old.name ? 'Edit' : tr('Tambah', 'Add')) + ' · ' + title[kind] + (target ? ' · ' + target : '');
   function field(key, title, placeholder, min, max) {
     const label = el('label', title);
     const input = document.createElement('input');
@@ -63,10 +64,12 @@ function editNetwork(kind, old = {}) {
     box.append(label);
   }
   function device(key, title) {
+    if (target) return;
     const label = el('label', title);
     const menu = document.createElement('select');
     menu.name = key;
     menu.required = true;
+    if (!old.name) menu.add(new Option(tr('Pilih interface','Select interface'), ''));
     for (const l of inventory.Links.filter(editable)) menu.add(new Option(l.Name, l.Name));
     if (old.name) menu.value = old.name;
     label.append(menu);
@@ -93,6 +96,7 @@ function editNetwork(kind, old = {}) {
   box.querySelector('input,select').focus();
   netForm.onsubmit = run(async () => {
     const next = { kind, ...fields(netForm) };
+    if (target) next[kind === 'vlan' ? 'parent' : 'name'] = target;
     if (kind === 'mtu') next.name = old.name;
     for (const k of ['metric', 'mtu', 'vlan']) if (k in next) next[k] = Number(next[k]);
     if (kind === 'route' && next.cidr.includes(':') && !next.metric) throw Error(tr('Metric IPv6 minimal 1', 'IPv6 metric must be at least 1'));
@@ -103,6 +107,121 @@ function editNetwork(kind, old = {}) {
     if (kind === 'route' && old.name) return networkSteps({ ...old, remove: true }, next);
     await networkSteps(next);
   });
+}
+
+// Existing links receive addresses, routes and VLANs. New links have no
+// implicit parent. The bridge API creates an empty bridge, never a port.
+function interfaceCreator() {
+  const target = $('interfaceTarget');
+  const types = $('interfaceTypes');
+  const hint = $('interfaceHint');
+  const previous = target.value;
+  const wan = state.zones?.enabled && state.zones.groups?.find(g => g.name === 'WAN');
+  const links = inventory.Links.filter(l => l.Name !== 'lo');
+  const devices = new Set([...links.map(l => l.Name), ...(wan?.interfaces || [])]);
+  target.replaceChildren(new Option(tr('Pilih interface','Select interface'), ''),
+    new Option(tr('+ Interface baru', '+ New interface'), ':new'));
+  for (const name of devices) target.add(new Option(name, name));
+  if (previous === ':new' || devices.has(previous)) target.value = previous;
+  target.disabled = false;
+
+  function update() {
+    clearISPPassword();
+    netForm.hidden = true;
+    $('uplinkPanel').hidden = true;
+    types.replaceChildren();
+    const name = target.value;
+    const create = name === ':new';
+    const link = links.find(l => l.Name === name);
+    if (!name) {
+      hint.textContent = tr('Pilih interface untuk IP, rute, atau VLAN. Pilih Interface baru untuk Bridge, PPPoE, L2TP, PPTP, atau PPP.',
+        'Select an interface for IP addresses, routes or VLANs. Choose New interface for Bridge, PPPoE, L2TP, PPTP or PPP.');
+      return;
+    }
+    if (create) {
+      const bridge = action('+ Bridge', () => {
+        clearISPPassword();
+        $('uplinkPanel').hidden = true;
+        editNetwork('bridge');
+      });
+      bridge.dataset.kind = 'bridge';
+      types.append(bridge);
+      hint.textContent = tr('Bridge dibuat tanpa port. PPP menggunakan modem serial/USB.',
+        'A new bridge has no ports. PPP uses a serial/USB modem.');
+      if (target.ppp) target.ppp();
+      return;
+    }
+    hint.textContent = link && !editable(link)
+      ? tr('Interface dikelola pihak lain. Tinjau izin di bawah untuk mengubahnya.',
+           'Externally managed interface. Review the override below before editing.')
+      : '';
+    if (link) {
+      for (const [kind,label] of [['address',tr('Alamat IP','IP address')],['route',tr('Rute','Route')],['vlan','VLAN']]) {
+        if (kind === 'vlan' && link.Type === 'vlan') continue;
+        const b = action('+ ' + label, () => {
+          clearISPPassword();
+          editNetwork(kind, {}, name);
+        });
+        b.dataset.kind = kind;
+        b.disabled = !editable(link);
+        types.append(b);
+      }
+    }
+    if (wan?.interfaces?.includes(name)) target.showWAN?.(name);
+  }
+  target.ppp = target.showWAN = null;
+  target.onchange = () => {
+    if ($('override').checked) {
+      $('override').checked = false;
+      drawNetwork();
+    } else update();
+  };
+  update();
+}
+
+function pppModes(report) {
+  return [
+    ['pppoe','PPPoE',report.PPP,9],
+    ['l2tp','L2TP',report.L2TP,10],
+    ['pptp',tr('PPTP (tidak aman)','PPTP (insecure)'),report.PPTP,12],
+    ['modem','PPP',report.Modem,13],
+  ];
+}
+
+function pppChoices(choices, free, select) {
+  const types = $('interfaceTypes');
+  if ($('interfaceCreate').hidden || !admin() || state.pending) return;
+  for (const [kind,label,available,number] of choices) {
+    const b = action('+ ' + label, () => {
+      netForm.hidden = true;
+      clearISPPassword();
+      if (free) return select(free, kind);
+      // Keep the existing zone review transaction separate from dialing.
+      drawZones(null, label);
+      const zones = $('zonePanel');
+      zones.hidden = false;
+      $('uplinkPanel').hidden = true;
+      $('interfaceTarget').disabled = true;
+      for (const button of types.children) button.disabled = true;
+      const cancel = action(tr('Batal','Cancel'), () => {
+        zones.replaceChildren();
+        drawNetwork();
+        $('interfaceTarget').focus();
+      });
+      zones.prepend(cancel);
+      $('zoneEnabled').focus();
+    });
+    b.dataset.kind = kind;
+    if (!available) {
+      b.disabled = true;
+      b.append(el('small', tr('Tidak tersedia','Unavailable') + ' · ' + number));
+    }
+    types.append(b);
+  }
+  if (choices.some(([, , enabled]) => !enabled)) {
+    $('interfaceHint').append(' ', tr('Instal modul sesuai nomor lewat ', 'Install missing modules by number with '),
+      el('code','sudo firewall404-activate --modules'));
+  }
 }
 
 function drawNetwork() {
@@ -116,8 +235,17 @@ function drawNetwork() {
   $('geoPanel').hidden = category !== 'GeoIP' || !admin();
   const family = ['ipv4','ipv6'].includes(category);
   const common = category === 'Links' && location.hash === '#/interfaces/overview';
+  $('interfaceCreate').hidden = !common || !admin() || !!state.pending;
+  const manage = !$('interfaceCreate').hidden;
+  if (manage) {
+    $('interfaceCreate').append($('override').parentElement, $('overrideWarning'), netForm);
+    interfaceCreator();
+  } else {
+    $('netList').before($('override').parentElement, $('overrideWarning'), netForm);
+  }
   $('uplinkPanel').hidden = !(family || common) || !admin();
   if (!$('uplinkPanel').hidden) run(() => drawUplinks(family ? category : ''))();
+  if (manage) $('uplinkPanel').hidden = true;
   $('wanPanel').hidden = category !== 'MultiWAN' || !admin();
   $('shapePanel').hidden = category !== 'Shaping' || !admin();
   $('inspectionPanel').hidden = category !== 'Inspection' || !admin();
@@ -136,29 +264,23 @@ function drawNetwork() {
   const add = $('netAdd');
   add.replaceChildren();
   const canSelect = inventory.Links.some(editable);
-  if (admin() && !state.pending) {
-    const kinds = category === 'Links' ? ['bridge', 'vlan'] : ['address','route'];
-    const labels = { bridge: 'Bridge', vlan: 'VLAN', address: tr('Alamat IP', 'IP address'), route: tr('Rute', 'Route') };
+  if (admin() && !state.pending && family) {
+    const kinds = ['address','route'];
+    const labels = { address: tr('Alamat IP', 'IP address'), route: tr('Rute', 'Route') };
     for (const kind of kinds) {
       const b = action('+ ' + labels[kind], () => editNetwork(kind));
-      b.disabled = kind !== 'bridge' && !canSelect;
+      b.disabled = !canSelect;
       add.append(b);
     }
   }
   const list = $('netList');
   list.replaceChildren();
-  const virtualFirst = location.hash === '#/interfaces/vlan-bridge';
-  const virtual = link => link.Type === 'bridge' || link.Type === 'vlan';
   const rows = family ? [...(inventory.Addresses || []),...(inventory.Routes || [])]
     .filter(r => r.Step.cidr.includes(':') === (category === 'ipv6')) : inventory[category] || [];
   const title = family ? tr('Alamat dan rute','Addresses and routes') : tr('Interface jaringan','Network interfaces');
-  $('inventoryTitle').textContent = virtualFirst
-    ? 'VLAN & Bridge · ' + rows.filter(virtual).length + ' / ' + rows.length
-    : title + ' · ' + rows.length;
-  // Keep the original inventory order for device selectors and other views.
-  const visible = virtualFirst ? [...rows].sort((a, b) => Number(virtual(b)) - Number(virtual(a))) : rows;
+  $('inventoryTitle').textContent = title + ' · ' + rows.length;
   const locale = language === 'id' ? 'id-ID' : 'en-GB';
-  for (const row of visible) {
+  for (const row of rows) {
     const li = el('li', ''), info = el('div', ''), buttons = el('div', '');
     buttons.className = 'actions';
     const detail = el('div', ''), owner = el('div', '');
@@ -217,6 +339,8 @@ function drawNetwork() {
 
 async function refreshNetwork() {
   $('override').checked = false;
+  $('interfaceCreate').hidden = true;
+  $('interfaceTarget').replaceChildren();
   $('netList').replaceChildren();
   $('netAdd').replaceChildren();
   netForm.hidden = true;
@@ -233,19 +357,36 @@ async function drawUplinks(family) {
   const names = state.zones?.enabled && state.zones.groups?.find(g => g.name === 'WAN')?.interfaces;
   box.replaceChildren(el('p', tr('Pilih port Ethernet khusus WAN di Assignments & Zones. Profil lain tidak akan ditimpa.',
     'Assign a dedicated Ethernet port to WAN in Assignments & Zones. Existing connections are left alone.')));
-  const setup=el('a',tr('Tambahkan WAN PPP di Penetapan & Zona','Add PPP WAN in Assignments & Zones'));
-  setup.href='#/interfaces/zones';
-  if (!ipv6 && !state.pending) box.append(setup);
-  if (!names?.length) {
-    if (family) box.append(el('small',tr('Tipe WAN tidak didukung tanpa zona WAN aktif.', 'WAN configuration unsupported without an active WAN zone.')));
+  const setup=el('a',tr('Tambah interface di Ikhtisar','Add interface in Overview'));
+  setup.href='#/interfaces/overview';
+  if (family && !ipv6 && !state.pending) box.append(setup);
+  if (family && !names?.length) {
+    box.append(el('small',tr('Tipe WAN tidak didukung tanpa zona WAN aktif.', 'WAN configuration unsupported without an active WAN zone.')));
     return;
   }
+  const request = box.firstChild;
   const report = await api('uplinks');
-  if (current !== location.hash || !admin() || revision !== state.revision) return;
+  if (current !== location.hash || !admin() || revision !== state.revision || request !== box.firstChild) return;
   const slot = name => /^fwppp[0-7]$/.test(name);
+  const free = (names || []).find(name => slot(name) &&
+    !report.Profiles?.some(p => p.Profile.device === name) &&
+    !inventory.Links.some(l => l.Name === name));
+  const choices = pppModes(report);
+  const picker = !family && !$('interfaceCreate').hidden ? $('interfaceTarget') : null;
+  if (picker) {
+    picker.ppp = () => pppChoices(choices, free, (device, kind) => {
+      picker.showWAN(device,kind);
+      body.querySelector('[name=pppMode]')?.focus();
+    });
+    if (picker.value === ':new') picker.ppp();
+  }
+  if (!names?.length) return;
   if (report.Error && !names.some(slot)) {
     box.append(el('strong', tr('NetworkManager tidak tersedia. Periksa nmcli dan layanan NetworkManager.',
       'WAN configuration unsupported. Check nmcli and the NetworkManager service.')));
+    if (!picker) return;
+    picker.showWAN = () => { box.hidden = false; };
+    if (names.includes(picker.value)) picker.showWAN();
     return;
   }
   const messages = {
@@ -283,10 +424,19 @@ async function drawUplinks(family) {
   if (names.includes(box.dataset.device)) choose.value = box.dataset.device;
   label.append(choose);
   box.replaceChildren(label,body);
-  if (!ipv6 && !state.pending && !names.some(slot)) box.append(setup);
+  if (family && !ipv6 && !state.pending && !names.some(slot)) box.append(setup);
   let selectedPPP='';
   choose.onchange = () => {selectedPPP='';render();};
-  render();
+  if (picker) {
+    label.hidden = true;
+    picker.showWAN = (name,kind='') => {
+      choose.value = name;
+      selectedPPP = kind;
+      box.hidden = false;
+      render();
+    };
+    if (names.includes(picker.value)) picker.showWAN(picker.value);
+  } else render();
 
   function render() {
     const device = box.dataset.device = choose.value;
@@ -390,7 +540,7 @@ async function drawUplinks(family) {
       const p=saved?.Profile || {};
       const kind=el('select',''), title=el('label',tr('Tipe koneksi','Connection type'));
       kind.name='pppMode';
-      for (const [value,name,enabled] of [['pppoe','PPPoE',report.PPP],['l2tp','L2TP',report.L2TP],['pptp',tr('PPTP (tidak aman)','PPTP (insecure)'),report.PPTP],['modem',tr('Modem serial/USB','Serial/USB modem'),report.Modem]]) {
+      for (const [value,name,enabled] of choices) {
         const option=new Option(name+(enabled?'':tr(' · tidak didukung',' · unsupported')),value);
         option.disabled=!enabled;
         kind.add(option);
@@ -506,18 +656,20 @@ async function drawUplinks(family) {
       mode.add(new Option(ipv6 ? 'DHCPv6 + RA' : 'DHCP','dhcp'));
       mode.add(new Option(tr('Statis','Static'),'static'));
       mode.add(new Option(tr('Nonaktif','Disabled'),'disabled'));
-      for (const name of ipv6 ? ['SLAAC','Track Interface','Router Advertisement (server)'] : ['PPPoE','L2TP','PPTP','PPP']) {
-        const option = new Option(name+' · '+((name==='PPPoE'&&report.PPP || name==='L2TP'&&report.L2TP || name==='PPTP'&&report.PPTP) ? tr('Tambahkan WAN PPP di Zona','Add PPP WAN in Zones') : tr('tidak didukung','unsupported')),name);
-        const target=(name==='PPPoE' && report.PPP || name==='L2TP' && report.L2TP || name==='PPTP' && report.PPTP) && names.find(n=>slot(n)&&!report.Profiles?.some(p=>p.Profile.device===n));
+      const extra = ipv6 ? ['SLAAC','Track Interface','Router Advertisement (server)'].map(name=>[name,name,false]) : choices;
+      for (const [kind,label,available] of extra) {
+        const name = kind === 'modem' ? 'PPP' : kind === 'pptp' ? 'PPTP' : label;
+        const option = new Option(label+' · '+(available ? tr('Tambah di Ikhtisar','Add in Overview') : tr('tidak didukung','unsupported')),name);
+        const target = available && free;
         if (target) {
-          option.text=name+' · '+target;
+          option.text=label+' · '+target;
           mode.addEventListener('change',()=>{
             if (mode.value!==name) return;
-            selectedPPP=name.toLowerCase();
+            selectedPPP=kind;
             choose.value=target;
             render();
             const port=body.querySelector('[name=parent]');
-            if (port) port.value=device;
+            if (port && kind !== 'modem') port.value=device;
           });
         }
         option.disabled=!target;

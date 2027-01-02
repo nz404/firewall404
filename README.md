@@ -51,7 +51,7 @@ New accounts start in English and follow the device's light or dark theme. Under
 - Dashboard with interface traffic charts, CPU, RAM, root disk usage, uptime, service checks and a searchable conntrack sample for admins.
 - Admin-only live packet log with filters, pause and rule drafts. The live feed uses bounded memory.
 - Configuration history with field comparisons, reviewed restores and optional daily encrypted backups.
-- Rule previews, aliases, priorities, schedules, counters, conflict warnings and audit history.
+- Rule previews, aliases, priorities, schedules, counters, conflict warnings and audit history. Use **Firewall > Rules & NAT > With schedule** to find rules with a start or end time.
 - Interface, Address and Route views with reversible network changes over Linux netlink.
 - Admin and viewer accounts, TOTP, single-use recovery codes, session revocation and rate limits.
 - Local SSH tunnel, direct HTTPS or a trusted reverse proxy. Panel access accepts IPv4 and IPv6 addresses and CIDRs.
@@ -345,6 +345,8 @@ sudo unshare --net env FIREWALL404_CAKE_NS=yes FIREWALL404_CAKE_TIMEOUT=yes /tmp
 The test checks custom queue and IFB conflicts, TCP rates in both directions, cancellation, daemon restart, the real timeout, cleanup and management connectivity. CI omits the long timeout. For a separate cold boot test, keep the VM console available, confirm a baseline rate, apply a different rate and reboot without confirming. Verify the baseline in CAKE and with `tc -s qdisc show`. Turn shaping off and compare with the original queues and `ip link show`.
 
 ## WAN connections
+
+Under **Interfaces > Overview**, select an existing interface to add an IP address, route or VLAN. Choose **New interface** to create an empty bridge or configure PPPoE, L2TP, PPTP or PPP (serial/USB modem). Bridge port assignment is unsupported. If a PPP slot is needed, review and confirm the WAN assignment first, then choose the connection type again. Unavailable modules show their activation menu number.
 
 For IPv4 PPPoE, select **9** in `sudo firewall404-activate --modules`. Use **Interfaces > Assignments & Zones > Add PPP WAN**, confirm the zone, then select the reserved interface under **Interfaces > IPv4**. Choose a dedicated Ethernet port or an existing Firewall 404 VLAN. Read the [PPPoE setup and recovery notes](docs/wan.md#pppoe) first.
 

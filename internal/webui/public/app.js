@@ -401,7 +401,7 @@ function draw() {
     .map((row) => renderRule(row.rule, panelNav.filtered() || Boolean(search) || status !== 'all', row.status));
   $('resultCount').textContent = items.length;
   if (!items.length) {
-    const canClear = rows.length || $('ruleTypeFilter').value !== 'all';
+    const canClear = rows.length || panelNav.filtered();
     const empty = el('li', '');
     empty.className = 'empty';
     const icon = (
@@ -421,6 +421,7 @@ function draw() {
         action(tr('Hapus filter', 'Clear filters'), () => {
           $('find').value = '';
           $('statusFilter').value = 'all';
+          $('scheduledOnly').setAttribute('aria-pressed', 'false');
           $('ruleTypeFilter').value = 'all';
           $('ruleTypeFilter').onchange();
         }),
@@ -438,10 +439,19 @@ function draw() {
 }
 
 $('statusFilter').onchange = draw;
+const scheduledOnly = () => $('scheduledOnly').getAttribute('aria-pressed') === 'true';
+$('scheduledOnly').onclick = () => {
+  $('scheduledOnly').setAttribute('aria-pressed', String(!scheduledOnly()));
+  $('ruleTypeFilter').onchange();
+};
 $('ruleTypeFilter').onchange = () => {
   if (!$('ruleTypeFilter').hidden) {
     const type = $('ruleTypeFilter').value;
-    history.replaceState(null, '', '#/firewall/rules' + (type === 'all' ? '' : '?type=' + type));
+    const params = new URLSearchParams();
+    if (type !== 'all') params.set('type', type);
+    if (scheduledOnly()) params.set('scheduled', '1');
+    history.replaceState(null, '', '#/firewall/rules' + (params.size ? '?' + params : ''));
+    $('ruleScope').hidden = !scheduledOnly();
   }
   draw();
 };
@@ -1044,13 +1054,11 @@ const panelNav = (() => {
       ['zones', 'Assignments & Zones', 'Penetapan & Zona', 'network', 'Zones'],
       ['ipv4', 'IPv4', 'IPv4', 'network', 'ipv4'],
       ['ipv6', 'IPv6', 'IPv6', 'network', 'ipv6'],
-      ['vlan-bridge', 'VLAN & Bridge', 'VLAN & Bridge', 'network', 'Links'],
       ['multi-wan', 'Multi-WAN', 'Multi-WAN', 'network', 'MultiWAN', true],
     ]],
     ['firewall', 'Firewall', 'Firewall', [
       ['rules', 'Rules & NAT', 'Aturan & NAT', 'rules'],
       ['aliases', 'Aliases', 'Alias', 'aliases'],
-      ['schedules', 'Schedules', 'Jadwal', 'rules'],
       ['linux', 'Linux Rules', 'Aturan Linux', 'linux', null, true],
       ['protection', 'Blocklists & Protection', 'Daftar Blokir & Proteksi', 'network', 'Protection', true],
       ['geoip', 'GeoIP', 'GeoIP', 'network', 'GeoIP', true],
@@ -1201,13 +1209,19 @@ const panelNav = (() => {
       path = 'interfaces/ipv4';
       history.replaceState(null, '', '#/' + path);
     }
-    if (path === 'firewall/nat') {
-      path = 'firewall/rules?type=nat';
+    const legacy = new Map([
+      ['interfaces/vlan-bridge', 'interfaces/overview'],
+      ['firewall/nat', 'firewall/rules?type=nat'],
+      ['firewall/schedules', 'firewall/rules?scheduled=1'],
+    ]);
+    if (legacy.has(path)) {
+      path = legacy.get(path);
       history.replaceState(null, '', '#/' + path);
     }
-    const ruleScope = /^firewall\/rules\?type=(filter|nat)$/.exec(path);
-    if (ruleScope) path = 'firewall/rules';
-    $('ruleTypeFilter').value = ruleScope?.[1] || 'all';
+    const params = new URLSearchParams(path.startsWith('firewall/rules?') ? path.split('?')[1] : '');
+    if (params.size) path = 'firewall/rules';
+    $('scheduledOnly').setAttribute('aria-pressed', String(params.get('scheduled') === '1'));
+    $('ruleTypeFilter').value = ['filter','nat'].includes(params.get('type')) ? params.get('type') : 'all';
     $('ruleTypeFilter').hidden = path !== 'firewall/rules';
     if (!location.hash.startsWith('#/') || !pages.has(path)) {
       path = 'dashboard';
@@ -1268,7 +1282,7 @@ const panelNav = (() => {
     $('aliases').hidden = page.view !== 'aliases';
     if (page.view === 'aliases') $('aliases').querySelector('h2').textContent = page.label;
     $('rulesView').hidden = page.view !== 'rules';
-    $('ruleScope').hidden = path !== 'firewall/schedules';
+    $('ruleScope').hidden = !scheduledOnly();
     $('ruleScope').textContent = tr('Rule dengan waktu mulai atau berakhir. Atur jadwal di editor rule.',
            'Rules with a start or end time. Set the schedule in the rule editor.');
     $('settingsView').hidden = !settingsOpen;
@@ -1320,9 +1334,9 @@ const panelNav = (() => {
       target.scrollIntoView({ block: 'start' });
     } else $('crumbs').focus({ preventScroll: true });
   }
-  const filtered = () => location.hash === '#/firewall/schedules' || $('ruleTypeFilter').value !== 'all';
+  const filtered = () => scheduledOnly() || $('ruleTypeFilter').value !== 'all';
   function includesRule(rule) {
-    if (location.hash === '#/firewall/schedules') return Boolean(rule.starts || rule.expires);
+    if (scheduledOnly() && !(rule.starts || rule.expires)) return false;
     const type = $('ruleTypeFilter').value;
     return type === 'all' || (type === 'filter' ? rule.type === 'filter' : rule.type !== 'filter');
   }

@@ -123,6 +123,7 @@ const english = {
   'Daftar rule': 'Rule list',
   'Status rule': 'Rule status',
   'Jenis aturan': 'Rule type',
+  'Dengan jadwal': 'With schedule',
   'Semua jenis': 'All types',
   'Semua status': 'All statuses',
   Nonaktif: 'Disabled',

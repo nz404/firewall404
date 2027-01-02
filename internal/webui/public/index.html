@@ -529,6 +529,7 @@
                 <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5" /></svg>
                 <input type="search" id="find" aria-label="Cari nama atau grup" placeholder="Cari nama atau grup" />
               </div>
+              <button type="button" id="scheduledOnly" aria-pressed="false">Dengan jadwal</button>
               <select id="ruleTypeFilter" aria-label="Jenis aturan">
                 <option value="all">Semua jenis</option>
                 <option value="filter">Filter</option>
@@ -593,6 +594,13 @@
           <section class="panel netPanel" id="routingPanel" hidden></section>
           <section class="panel netPanel" id="inspectionPanel" hidden></section>
           <section class="panel netPanel" id="shapePanel" hidden></section>
+          <section class="panel netPanel" id="interfaceCreate" hidden>
+            <div class="interfaceChooser">
+              <label>Interface<select id="interfaceTarget"></select></label>
+              <div id="interfaceTypes"></div>
+            </div>
+            <small id="interfaceHint"></small>
+          </section>
           <section class="panel netPanel" id="uplinkPanel" hidden></section>
           <section class="panel netPanel" id="wanPanel" hidden></section>
           <section class="panel netPanel" id="geoPanel" hidden></section>

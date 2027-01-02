@@ -1236,6 +1236,40 @@ dialog .actions {
 #netList { min-width: 0; }
 #netList .actions, #netAdd { flex-wrap: wrap; }
 #netAdd:empty { display: none; }
+#scheduledOnly[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--blue);
+  border-color: var(--brand);
+}
+#interfaceCreate {
+  margin-bottom: 14px;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.interfaceChooser, #interfaceTypes {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.interfaceChooser > label { min-width: 0; flex: 0 1 230px; }
+.interfaceChooser select { width: 100%; }
+#interfaceTypes button { min-height: 40px; }
+#interfaceTypes button:disabled { opacity: 1; color: var(--muted); background: var(--soft); }
+#interfaceTypes small { margin-left: 6px; font-size: 12px; font-weight: 400; }
+#interfaceHint { overflow-wrap: anywhere; }
+#interfaceHint:empty, #interfaceTypes:empty { display: none; }
+#interfaceCreate:not([hidden]) ~ #zonePanel { margin-bottom: 14px; }
+@media (max-width: 620px) {
+  .interfaceChooser > label { flex: 1 1 100%; }
+  #interfaceTypes { width: 100%; }
+  #interfaceTypes button { flex: 1 1 auto; font-size: 13px; padding: 8px; white-space: normal; }
+}
+#zonePanel { margin-bottom: 14px; }
+@media (max-width: 520px) {
+  #interfaceTypes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #interfaceTypes button { padding: 8px; font-size: 13px; }
+}
 #zonePanel { grid-template-columns: minmax(0, 1fr); }
 #zonePanel > .actions input { width: min(100%, 240px); }
 #zonePanel .bar { padding: 0; border: 0; }

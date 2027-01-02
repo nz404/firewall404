@@ -4,7 +4,15 @@ All notable changes to Firewall 404 are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-Target version: 2.2.0
+### Changed
+
+- Filter scheduled rules in **Firewall > Rules & NAT**. Existing Schedules
+  bookmarks open the filtered list.
+- Select the target in **Interfaces > Overview** before adding an address,
+  route or VLAN. Choose **New interface** for an empty bridge, PPPoE, L2TP,
+  PPTP or serial PPP. Existing VLAN & Bridge bookmarks open Overview.
+
+## [2.2.0] - 2027-01-02
 
 ### Added
 
@@ -147,7 +155,8 @@ The Go services replace the legacy Node.js deployment. Finish pending changes, t
 
 [Release and packages](https://github.com/nz404/firewall404/releases/tag/v2.0.1) · [Pull request #1](https://github.com/nz404/firewall404/pull/1)
 
-[Unreleased]: https://github.com/nz404/firewall404/compare/v2.1.1...beta
+[Unreleased]: https://github.com/nz404/firewall404/compare/v2.2.0...beta
+[2.2.0]: https://github.com/nz404/firewall404/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/nz404/firewall404/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/nz404/firewall404/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/nz404/firewall404/compare/v2.0.1...v2.0.2
