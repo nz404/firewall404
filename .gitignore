@@ -6,6 +6,7 @@
 /firewall404d
 /firewall404ctl
 /firewall404-migrate
+/firewall404-update
 /firewall404-witness
 *.deb
 *.rpm
